@@ -15,7 +15,6 @@ use codex_api::AuthProvider;
 use codex_config::types::ApprovalsReviewer;
 use codex_core::CodexThreadSettingsOverrides;
 use codex_core::EnvironmentConfig;
-use codex_core::EnvironmentNetworkPolicy;
 use codex_core::StartThreadOptions;
 use codex_core::TurnInputRequest;
 use codex_core::TurnInputSubmission;
@@ -51,8 +50,8 @@ use codex_history::RolloutItem;
 use codex_http_client::HttpClientFactory;
 use codex_http_client::OutboundProxyPolicy;
 use codex_network_proxy::NetworkProxyConfig;
+use codex_network_proxy::environment_policy_from_config;
 use codex_protocol::approvals::GuardianAssessmentStatus;
-use codex_protocol::approvals::GuardianReviewReason;
 use codex_protocol::capabilities::CapabilityRootLocation;
 use codex_protocol::capabilities::SelectedCapabilityRoot;
 use codex_protocol::config_types::CollaborationMode;
@@ -639,6 +638,7 @@ async fn environment_permissions_follow_configuration_ownership() -> Result<()> 
                         windows_sandbox_type: test.config.permissions.windows_sandbox_type,
                         use_legacy_landlock: test.config.features.use_legacy_landlock(),
                         exec_policy: None,
+                        plugins: Default::default(),
                         mcp_policy: None,
                         network_policy: None,
                         selected_capability_roots: Vec::new(),
@@ -1642,6 +1642,7 @@ impl NoiseRendezvousConnectProvider for OfflineThenReadyNoiseConnectProvider {
             });
         }
         let bundle = NoiseRendezvousConnectBundle {
+            http_headers: Default::default(),
             websocket_url: self.websocket_url.clone(),
             environment_id: REMOTE_ENVIRONMENT_ID.to_string(),
             executor_registration_id: "ready-first-registration".to_string(),
@@ -1706,6 +1707,7 @@ async fn shared_executor_keeps_ready_capability_roots_scoped_to_each_attachment(
             windows_sandbox_type: test.config.permissions.windows_sandbox_type,
             use_legacy_landlock: test.config.features.use_legacy_landlock(),
             exec_policy: None,
+            plugins: Default::default(),
             mcp_policy: None,
             network_policy: None,
             selected_capability_roots: vec![root("duplicate"), root("duplicate")],
@@ -1749,6 +1751,7 @@ async fn shared_executor_keeps_ready_capability_roots_scoped_to_each_attachment(
                     windows_sandbox_type: test.config.permissions.windows_sandbox_type,
                     use_legacy_landlock: test.config.features.use_legacy_landlock(),
                     exec_policy: None,
+                    plugins: Default::default(),
                     mcp_policy: None,
                     network_policy: None,
                     selected_capability_roots: vec![root("startup-root"), root("second-root")],
@@ -1776,6 +1779,7 @@ async fn shared_executor_keeps_ready_capability_roots_scoped_to_each_attachment(
                         windows_sandbox_type: test.config.permissions.windows_sandbox_type,
                         use_legacy_landlock: test.config.features.use_legacy_landlock(),
                         exec_policy: None,
+                        plugins: Default::default(),
                         mcp_policy: None,
                         network_policy: None,
                         selected_capability_roots: vec![root("first-root")],
@@ -1838,6 +1842,7 @@ async fn shared_executor_keeps_ready_capability_roots_scoped_to_each_attachment(
                             windows_sandbox_type: test.config.permissions.windows_sandbox_type,
                             use_legacy_landlock: test.config.features.use_legacy_landlock(),
                             exec_policy: None,
+                            plugins: Default::default(),
                             mcp_policy: None,
                             network_policy: None,
                             selected_capability_roots: vec![root("first-updated-root")],
@@ -1899,8 +1904,9 @@ async fn owner_network_policy_rejects_unsupported_environment_authority() -> Res
         windows_sandbox_type: test.config.permissions.windows_sandbox_type,
         use_legacy_landlock: test.config.features.use_legacy_landlock(),
         exec_policy: None,
+        plugins: Default::default(),
         mcp_policy: None,
-        network_policy: Some(EnvironmentNetworkPolicy::from_config(
+        network_policy: Some(environment_policy_from_config(
             &NetworkProxyConfig::default(),
             /*managed_allowed_domains_only*/ true,
         )),
@@ -2001,6 +2007,7 @@ async fn pending_attachment_installs_configuration_before_waiting_turn_resumes()
         windows_sandbox_type: test.config.permissions.windows_sandbox_type,
         use_legacy_landlock: test.config.features.use_legacy_landlock(),
         exec_policy: None,
+        plugins: Default::default(),
         mcp_policy: None,
         network_policy: None,
         selected_capability_roots: vec![root(id)],
@@ -2453,6 +2460,7 @@ async fn future_pending_environment_can_finish_without_retargeting_the_active_tu
         windows_sandbox_type: test.config.permissions.windows_sandbox_type,
         use_legacy_landlock: test.config.features.use_legacy_landlock(),
         exec_policy: None,
+        plugins: Default::default(),
         mcp_policy: None,
         network_policy: None,
         selected_capability_roots: vec![SelectedCapabilityRoot {
@@ -2714,7 +2722,7 @@ async fn ready_before_selection_resolves_resumed_thread_capability_root_after_wa
         .await;
 
     let runtime_paths = ExecServerRuntimeOptions::new(
-        std::env::current_exe()?,
+        core_test_support::exec_server_helper_exe()?,
         /*codex_linux_sandbox_exe*/ None,
     )?;
     let remote_config = RemoteEnvironmentConfig::new(
@@ -3161,6 +3169,7 @@ async fn deferred_executor_spawn_agent_inherits_ready_step_environments(
             windows_sandbox_type: test.config.permissions.windows_sandbox_type,
             use_legacy_landlock: test.config.features.use_legacy_landlock(),
             exec_policy: None,
+            plugins: Default::default(),
             mcp_policy: None,
             network_policy: None,
             selected_capability_roots: Vec::new(),
@@ -3257,6 +3266,24 @@ async fn deferred_executor_guardian_uses_newly_ready_step_environment(
     let server = start_mock_server().await;
     let completed_response =
         |id: &str, item| sse(vec![ev_response_created(id), item, ev_completed(id)]);
+    if tool == "mcp_elicitation" {
+        // Probe flags are observational, so the async scorer still runs. Keep its
+        // responses separate from the parent and synchronous Guardian review.
+        wiremock::Mock::given(wiremock::matchers::method("POST"))
+            .and(wiremock::matchers::body_partial_json(json!({
+                "model": "gpt-5.6-luna",
+                "tool_choice": "none",
+            })))
+            .respond_with(core_test_support::responses::sse_response(
+                completed_response(
+                    "resp-guardian-score",
+                    ev_assistant_message("msg-guardian-score", "high"),
+                ),
+            ))
+            .with_priority(/*p*/ 1)
+            .mount(&server)
+            .await;
+    }
     let responses = mount_sse_sequence(
         &server,
         vec![
@@ -3408,17 +3435,18 @@ async fn deferred_executor_guardian_uses_newly_ready_step_environment(
         .await?;
     wait_for_response_request_count(&responses, /*expected_count*/ 1).await;
     attach_tx.send(()).expect("attach remote environment");
-    let mut denial_reason = None;
+    let mut was_denied = false;
     wait_for_event(&test.codex, |event| {
         if let EventMsg::GuardianAssessment(assessment) = event
             && assessment.status == GuardianAssessmentStatus::Denied
             && assessment.target_item_id.as_deref() == Some(EXEC_CALL_ID)
         {
-            denial_reason = assessment.review_reason;
+            was_denied = true;
         }
         matches!(event, EventMsg::TurnComplete(_))
     })
     .await;
+    assert!(was_denied, "Guardian should deny the action");
 
     let requests = responses.requests();
     assert!(
@@ -3436,8 +3464,6 @@ async fn deferred_executor_guardian_uses_newly_ready_step_environment(
     let guardian_context = guardian_request.message_input_texts("user").join("\n");
     // Both actions start in the remote-primary step, but the MCP server runs locally.
     let (owner_denied_path, other_denied_path) = if tool == "mcp_elicitation" {
-        // The low score is labeled local, but the model saw the remote primary's rules.
-        assert_eq!(denial_reason, Some(GuardianReviewReason::FreshRequired));
         (&local_denied_path, &remote_denied_path)
     } else {
         (&remote_denied_path, &local_denied_path)

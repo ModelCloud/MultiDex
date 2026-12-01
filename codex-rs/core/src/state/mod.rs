@@ -1,4 +1,3 @@
-mod additional_context;
 mod auto_compact_window;
 mod service;
 mod session;
@@ -6,17 +5,13 @@ mod turn;
 mod turn_token_usage;
 
 pub(crate) use crate::tools::ExecutedToolCalls;
-pub(crate) use additional_context::AdditionalContextFormat;
-pub(crate) use additional_context::AdditionalContextStore;
 pub(crate) use auto_compact_window::AutoCompactWindowIds;
 pub(crate) use auto_compact_window::AutoCompactWindowSnapshot;
-pub(crate) use auto_compact_window::ContextWindowIdGenerator;
 pub(crate) use service::SessionServices;
 pub(crate) use service::SwappableModelsManager;
 pub(crate) use session::AutoCompactContextKey;
 pub(crate) use session::ReasoningEffortPin;
 pub(crate) use session::SessionState;
-pub(crate) use turn::AcceptedUserInputResponse;
 pub(crate) use turn::ActiveTurn;
 pub(crate) use turn::MailboxDeliveryPhase;
 pub(crate) use turn::PendingApproval;

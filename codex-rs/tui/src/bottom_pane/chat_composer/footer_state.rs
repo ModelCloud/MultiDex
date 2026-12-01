@@ -81,6 +81,7 @@ pub(crate) struct ComposerRenderOptions<'a> {
         Option<&'a std::cell::RefCell<crate::rendered_selection::RenderedSelection>>,
     /// Reserve a shared hint row independently of whether it currently contains a notice.
     pub(crate) composer_gap: Option<&'a crate::bottom_pane::ComposerGap>,
+    pub(crate) stream_interrupt_key: Option<ShortcutHint>,
     pub(crate) working_tip: Option<&'a crate::turn_tip::TurnTip>,
     pub(crate) warning_count: usize,
     pub(crate) textarea_right_reserve: u16,
@@ -251,6 +252,7 @@ impl super::ChatComposer {
         match &self.popups.active {
             ActivePopup::None => composer,
             ActivePopup::Command(_)
+            | ActivePopup::Argument(_)
             | ActivePopup::File(_)
             | ActivePopup::Skill(_)
             | ActivePopup::MentionV2(_) => None,
@@ -417,6 +419,7 @@ pub(super) struct FooterState {
     pub(super) ide_context_active: bool,
     pub(super) status_line_value: Option<StatusLine>,
     pub(super) labeled_status_line: std::cell::RefCell<Option<StatusLine>>,
+    pub(super) status_line_area: std::cell::Cell<Rect>,
     pub(super) status_line_enabled: bool,
     pub(super) side_conversation_context_label: Option<String>,
     pub(super) active_agent_label: Option<String>,

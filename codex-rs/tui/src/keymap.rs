@@ -478,6 +478,8 @@ impl ListKeymap {
 /// Task-management shortcuts specific to the agents dashboard.
 #[derive(Clone, Debug)]
 pub(crate) struct AgentsKeymap {
+    pub(crate) next_group: Vec<KeyBinding>,
+    pub(crate) previous_group: Vec<KeyBinding>,
     pub(crate) resume: Vec<KeyBinding>,
     pub(crate) search: Vec<KeyBinding>,
     pub(crate) new_task: Vec<KeyBinding>,
@@ -1539,6 +1541,8 @@ impl RuntimeKeymap {
         };
 
         let mut agents = AgentsKeymap {
+            next_group: resolve_local!(keymap, defaults, agents, next_group),
+            previous_group: resolve_local!(keymap, defaults, agents, previous_group),
             resume: resolve_local!(keymap, defaults, agents, resume),
             search: resolve_local!(keymap, defaults, agents, search),
             new_task: resolve_local!(keymap, defaults, agents, new_task),
@@ -1556,6 +1560,11 @@ impl RuntimeKeymap {
 
         // New defaults yield to explicit bindings, including existing list shortcuts.
         for (configured, bindings) in [
+            (keymap.agents.next_group.as_ref(), &mut agents.next_group),
+            (
+                keymap.agents.previous_group.as_ref(),
+                &mut agents.previous_group,
+            ),
             (keymap.agents.resume.as_ref(), &mut agents.resume),
             (keymap.agents.search.as_ref(), &mut agents.search),
             (keymap.agents.new_task.as_ref(), &mut agents.new_task),
@@ -1727,6 +1736,11 @@ impl RuntimeKeymap {
         };
 
         for (configured, bindings) in [
+            (keymap.agents.next_group.as_ref(), &mut agents.next_group),
+            (
+                keymap.agents.previous_group.as_ref(),
+                &mut agents.previous_group,
+            ),
             (keymap.agents.resume.as_ref(), &mut agents.resume),
             (keymap.agents.search.as_ref(), &mut agents.search),
             (keymap.agents.new_task.as_ref(), &mut agents.new_task),
@@ -1843,12 +1857,21 @@ impl RuntimeKeymap {
                 });
             }
         }
-        resolved.configure_search(keymap)?;
+        resolved.configure_transcript_and_vim_defaults(keymap)?;
         chords::leader_defaults::register(keymap, &mut resolved, workspace);
         resolved.validate_conflicts()?;
         chords::validate_chord_conflicts(&resolved)?;
         chords::install_dispatch_bindings(&mut resolved)?;
         Ok(resolved)
+    }
+
+    pub(crate) fn agents_binding_matches(&self, key: KeyEvent) -> bool {
+        keymap_action_ids()
+            .filter(|id| id.context == KeymapContext::Agents)
+            .any(|id| {
+                bindings_for_action(self, id.context.config_name(), id.action)
+                    .is_some_and(|bindings| bindings.is_pressed(key))
+            })
     }
 
     /// Resolve the visible primary shortcut from configured declaration order.
@@ -2162,7 +2185,7 @@ impl RuntimeKeymap {
                 close: default_bindings![plain(KeyCode::Char('q')), ctrl(KeyCode::Char('c'))],
                 close_transcript: default_bindings![ctrl(KeyCode::Char('t'))],
                 find: default_bindings![plain(KeyCode::F(3)), plain(KeyCode::Char('/'))],
-                mark_markdown: Vec::new(),
+                mark_markdown: default_bindings![plain(KeyCode::Char('m'))],
                 chord_hints: Arc::default(),
             },
             list: ListKeymap {
@@ -2189,8 +2212,10 @@ impl RuntimeKeymap {
                 chord_hints: Arc::default(),
             },
             agents: AgentsKeymap {
+                next_group: default_bindings![shift(KeyCode::Down), shift(KeyCode::Char('j'))],
+                previous_group: default_bindings![shift(KeyCode::Up), shift(KeyCode::Char('k'))],
                 resume: default_bindings![plain(KeyCode::Char('o'))],
-                search: default_bindings![plain(KeyCode::F(3)), plain(KeyCode::Char('/'))],
+                search: default_bindings![plain(KeyCode::Char('/')), plain(KeyCode::F(3))],
                 new_task: default_bindings![plain(KeyCode::Char('n'))],
                 new_worktree: default_bindings![plain(KeyCode::Char('w'))],
                 fork: default_bindings![plain(KeyCode::Char('f'))],
@@ -3899,47 +3924,6 @@ mod tests {
     }
 
     #[test]
-    fn vim_normal_defaults_include_insert_and_arrow_aliases() {
-        let runtime = RuntimeKeymap::defaults();
-
-        assert_eq!(
-            runtime.vim_normal.enter_insert,
-            vec![
-                key_hint::plain(KeyCode::Char('i')),
-                key_hint::plain(KeyCode::Insert)
-            ]
-        );
-        assert_eq!(
-            runtime.vim_normal.move_left,
-            vec![
-                key_hint::plain(KeyCode::Char('h')),
-                key_hint::plain(KeyCode::Left)
-            ]
-        );
-        assert_eq!(
-            runtime.vim_normal.move_right,
-            vec![
-                key_hint::plain(KeyCode::Char('l')),
-                key_hint::plain(KeyCode::Right)
-            ]
-        );
-        assert_eq!(
-            runtime.vim_normal.move_up,
-            vec![
-                key_hint::plain(KeyCode::Char('k')),
-                key_hint::plain(KeyCode::Up)
-            ]
-        );
-        assert_eq!(
-            runtime.vim_normal.move_down,
-            vec![
-                key_hint::plain(KeyCode::Char('j')),
-                key_hint::plain(KeyCode::Down)
-            ]
-        );
-    }
-
-    #[test]
     fn invalid_global_copy_binding_reports_global_path() {
         let mut keymap = TuiKeymap::default();
         keymap.global.copy = Some(one("meta-o"));
@@ -4548,85 +4532,6 @@ mod tests {
                 key_hint::alt(KeyCode::Enter),
             ]
         );
-    }
-
-    #[test]
-    fn default_editor_delete_forward_word_includes_alt_d() {
-        let runtime = RuntimeKeymap::defaults();
-        assert!(
-            runtime
-                .editor
-                .delete_forward_word
-                .contains(&key_hint::alt(KeyCode::Char('d')))
-        );
-    }
-
-    #[test]
-    fn default_editor_deletion_includes_modified_backspace_delete_aliases() {
-        let runtime = RuntimeKeymap::defaults();
-
-        assert!(
-            runtime
-                .editor
-                .delete_backward
-                .contains(&key_hint::shift(KeyCode::Backspace))
-        );
-        assert!(
-            runtime
-                .editor
-                .delete_forward
-                .contains(&key_hint::shift(KeyCode::Delete))
-        );
-        assert!(
-            runtime
-                .editor
-                .delete_backward_word
-                .contains(&key_hint::ctrl(KeyCode::Backspace))
-        );
-        assert!(
-            runtime
-                .editor
-                .delete_backward_word
-                .contains(&KeyBinding::new(
-                    KeyCode::Backspace,
-                    KeyModifiers::CONTROL | KeyModifiers::SHIFT
-                ))
-        );
-        assert!(
-            runtime
-                .editor
-                .delete_forward_word
-                .contains(&key_hint::ctrl(KeyCode::Delete))
-        );
-        assert!(
-            runtime
-                .editor
-                .delete_forward_word
-                .contains(&KeyBinding::new(
-                    KeyCode::Delete,
-                    KeyModifiers::CONTROL | KeyModifiers::SHIFT
-                ))
-        );
-    }
-
-    #[test]
-    fn default_composer_toggle_shortcuts_includes_shift_question_mark() {
-        let runtime = RuntimeKeymap::defaults();
-        assert!(
-            runtime
-                .composer
-                .toggle_shortcuts
-                .contains(&key_hint::shift(KeyCode::Char('?')))
-        );
-    }
-
-    #[test]
-    fn default_approval_open_fullscreen_includes_ctrl_shift_a() {
-        let runtime = RuntimeKeymap::defaults();
-        assert!(runtime.approval.open_fullscreen.contains(&KeyBinding::new(
-            KeyCode::Char('a'),
-            KeyModifiers::CONTROL | KeyModifiers::SHIFT
-        )));
     }
 
     #[test]

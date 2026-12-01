@@ -27,10 +27,7 @@ impl ToolExecutor<ToolInvocation> for Handler {
         create_send_message_tool(self.expose_model_overrides)
     }
 
-    fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         Box::pin(async move {
             let mut analytics = ToolCallAnalytics::new(&invocation, CollabAgentTool::SendMessage);
             let result = self.handle_call(invocation, &mut analytics).await;
@@ -48,9 +45,16 @@ impl Handler {
     ) -> Result<Box<dyn crate::tools::context::ToolOutput>, FunctionCallError> {
         let arguments = function_arguments(invocation.payload.clone())?;
         let args: SendMessageArgs = parse_arguments(&arguments)?;
+        let mode = if invocation.turn.multi_agent_version
+            == codex_protocol::protocol::MultiAgentVersion::V3
+        {
+            MessageDeliveryMode::WakeWorker
+        } else {
+            MessageDeliveryMode::QueueOnly
+        };
         handle_message_string_tool(
             invocation,
-            MessageDeliveryMode::QueueOnly,
+            mode,
             args.target,
             args.message,
             Some(super::message_tool::AgentSettingsOverrides {

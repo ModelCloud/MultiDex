@@ -69,7 +69,7 @@ const MULTI_AGENT_V2_NAMESPACE: &str = "collaboration";
 struct ToolPlanInputs {
     tool_runtimes: Vec<RegisteredTool>,
     tool_suggest_candidates: Option<ToolSuggestCandidates>,
-    extension_tool_executors: Vec<Arc<dyn for<'call> ToolExecutor<ExtensionToolCall<'call>>>>,
+    extension_tool_executors: Vec<Arc<dyn ToolExecutor>>,
     wait_for_environment_tool_config: Option<Arc<WaitForEnvironmentToolConfig>>,
     dynamic_tools: Vec<DynamicToolSpec>,
 }
@@ -317,7 +317,7 @@ struct TestNamespaceExtensionTool {
     tool_name: &'static str,
 }
 
-impl<'call> ToolExecutor<ExtensionToolCall<'call>> for TestNamespaceExtensionTool {
+impl ToolExecutor for TestNamespaceExtensionTool {
     fn tool_name(&self) -> ToolName {
         ToolName::namespaced(self.namespace, self.tool_name)
     }
@@ -337,10 +337,7 @@ impl<'call> ToolExecutor<ExtensionToolCall<'call>> for TestNamespaceExtensionToo
         })
     }
 
-    fn handle<'a>(&'a self, _call: ExtensionToolCall<'call>) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        'call: 'a,
-    {
+    fn handle<'a>(&'a self, _call: ExtensionToolCall<'a>) -> codex_tools::ToolExecutorFuture<'a> {
         Box::pin(async {
             Ok(Box::new(codex_tools::JsonToolOutput::new(json!({}))) as Box<dyn ToolOutput>)
         })
@@ -349,7 +346,7 @@ impl<'call> ToolExecutor<ExtensionToolCall<'call>> for TestNamespaceExtensionToo
 
 struct DeferredExtensionTool;
 
-impl<'call> ToolExecutor<ExtensionToolCall<'call>> for DeferredExtensionTool {
+impl ToolExecutor for DeferredExtensionTool {
     fn tool_name(&self) -> ToolName {
         ToolName::plain("extension_echo")
     }
@@ -376,10 +373,7 @@ impl<'call> ToolExecutor<ExtensionToolCall<'call>> for DeferredExtensionTool {
         ToolExposure::Deferred
     }
 
-    fn handle<'a>(&'a self, _call: ExtensionToolCall<'call>) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        'call: 'a,
-    {
+    fn handle<'a>(&'a self, _call: ExtensionToolCall<'a>) -> codex_tools::ToolExecutorFuture<'a> {
         Box::pin(async { panic!("spec planning should not execute extension tools") })
     }
 }
@@ -433,6 +427,7 @@ fn mcp_runtime(
         runtime: handler,
         exposure,
         native_review: Default::default(),
+        is_trusted: false,
         model_spec: None,
     }
 }
@@ -535,10 +530,7 @@ async fn allowed_tools_filter_sources_before_code_mode_and_discovery() {
                 mcp_runtime("kept", "kept", "lookup", ToolExposure::Deferred),
                 mcp_runtime("excluded", "excluded", "lookup", ToolExposure::Deferred),
             ],
-            [Arc::new(DeferredExtensionTool)
-                as Arc<
-                    dyn for<'call> ToolExecutor<ExtensionToolCall<'call>>,
-                >],
+            [Arc::new(DeferredExtensionTool) as Arc<dyn ToolExecutor>],
             &[dynamic_tool(
                 /*namespace*/ None,
                 "dynamic_echo",
@@ -1149,12 +1141,7 @@ async fn environment_tools_follow_the_step_context() {
             /*tool_suggest_candidates*/ None,
             /*wait_for_environment_tool_config*/ None,
         ),
-        super::hosted_model_tool_specs(
-            turn.as_ref(),
-            turn.model_info(),
-            turn.config.web_search_mode.value(),
-            &[],
-        ),
+        super::hosted_model_tool_specs(turn.as_ref(), turn.model_info(), &[]),
         &Default::default(),
     ));
 
@@ -1749,6 +1736,7 @@ async fn strict_namespace_ownership_requires_tool_namespace_inventory_opt_in() {
                 runtime: Arc::new(McpHandler::new(tool).expect("MCP tool spec should build")),
                 exposure,
                 native_review: Default::default(),
+                is_trusted: false,
                 model_spec: None,
             }
         })
@@ -2046,6 +2034,7 @@ async fn strict_tool_collisions_allow_multiple_tools_in_one_namespace() {
                     ),
                     exposure: ToolExposure::Direct,
                     native_review: Default::default(),
+                    is_trusted: false,
                     model_spec: None,
                 },
                 mcp_runtime("shared", "shared", "lookup", ToolExposure::Direct),
@@ -2089,6 +2078,7 @@ async fn relaxed_tool_collisions_preserve_first_nonempty_namespace_description()
                 runtime: Arc::new(McpHandler::new(tool).expect("MCP tool spec should build")),
                 exposure: ToolExposure::Direct,
                 native_review: Default::default(),
+                is_trusted: false,
                 model_spec: None,
             }
         };
@@ -2285,7 +2275,6 @@ async fn tool_search_cache_rebuilds_when_deferred_sources_change() {
         super::hosted_model_tool_specs(
             first_step_context.turn.as_ref(),
             first_step_context.turn.model_info(),
-            first_step_context.turn.config.web_search_mode.value(),
             &[],
         ),
         &cache,
@@ -2320,7 +2309,6 @@ async fn tool_search_cache_rebuilds_when_deferred_sources_change() {
         super::hosted_model_tool_specs(
             second_step_context.turn.as_ref(),
             second_step_context.turn.model_info(),
-            second_step_context.turn.config.web_search_mode.value(),
             &[],
         ),
         &cache,
@@ -2386,7 +2374,6 @@ async fn tool_search_cache_rebuilds_when_deferred_world_state_changes() {
             super::hosted_model_tool_specs(
                 step_context.turn.as_ref(),
                 step_context.turn.model_info(),
-                step_context.turn.config.web_search_mode.value(),
                 &[],
             ),
             &cache,
@@ -2801,6 +2788,7 @@ async fn multi_agent_feature_selects_one_agent_tool_family() {
         );
     }
     assert!(!properties.contains_key("agent_type"));
+    assert!(!properties.contains_key("service_tier"));
 
     let v2 = probe(|turn| {
         set_feature(turn, Feature::MultiAgentV2, /*enabled*/ true);
@@ -2860,9 +2848,8 @@ async fn multi_agent_feature_selects_one_agent_tool_family() {
     for property in ["model", "reasoning_effort"] {
         assert!(spawn_agent_properties.contains_key(property));
     }
-    for property in ["agent_type", "service_tier"] {
-        assert!(!spawn_agent_properties.contains_key(property));
-    }
+    assert!(!spawn_agent_properties.contains_key("agent_type"));
+    assert!(!spawn_agent_properties.contains_key("service_tier"));
     let spawn_agent_description = spawn_agent.description.as_str();
     assert!(!spawn_agent_description.contains("max_concurrent_threads_per_session"));
     assert!(spawn_agent_description.contains(
@@ -3550,6 +3537,7 @@ async fn hosted_web_search_and_standalone_image_generation_follow_runtime_gates(
     standalone_web_search.assert_visible_lacks(&["web_search"]);
 
     let bedrock_cached_web_search = probe(|turn| {
+        set_web_search_mode(turn, WebSearchMode::Cached);
         use_bedrock_provider(turn);
         update_turn_settings_for_test(turn, |settings| {
             Arc::make_mut(&mut settings.model_info).web_search_tool_type = WebSearchToolType::Text;

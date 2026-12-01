@@ -16,8 +16,6 @@ use codex_app_server_protocol::TurnInterruptResponse;
 use codex_app_server_protocol::TurnStartParams;
 use codex_app_server_protocol::TurnStartResponse;
 use codex_app_server_protocol::UserInput;
-use codex_context_fragments::AdditionalContextUserFragment;
-use codex_context_fragments::ContextualUserFragment;
 use codex_protocol::config_types::CollaborationMode;
 use color_eyre::eyre::eyre;
 
@@ -144,13 +142,17 @@ impl App {
                 if request.cancellation.is_cancelled() {
                     return Err(eyre!("suggestion cancelled"));
                 }
+                let prompt = format!(
+                    "<external_prompt_suggestion>{}\n\nReturn only JSON matching this schema: {{\"type\":\"object\",\"properties\":{{\"suggestion\":{{\"type\":[\"string\",\"null\"]}}}},\"required\":[\"suggestion\"],\"additionalProperties\":false}}.</external_prompt_suggestion>",
+                    crate::prompt_suggestions::PROMPT,
+                );
                 let response: TurnStartResponse = handle.request_typed(ClientRequest::TurnStart {
                     request_id: RequestId::String(format!("suggestion-turn-{}", Uuid::new_v4())),
                     params: TurnStartParams {
                         thread_id: thread_id.clone(),
                         collaboration_mode,
                         input: vec![UserInput::Text {
-                            text: AdditionalContextUserFragment::new("prompt_suggestion".to_string(), format!("{}\n\nReturn only JSON matching this schema: {{\"type\":\"object\",\"properties\":{{\"suggestion\":{{\"type\":[\"string\",\"null\"]}}}},\"required\":[\"suggestion\"],\"additionalProperties\":false}}.", crate::prompt_suggestions::PROMPT)).render().into_text().unwrap_or_default(),
+                            text: prompt,
                             text_elements: Vec::new(),
                         }],
                         ..Default::default()

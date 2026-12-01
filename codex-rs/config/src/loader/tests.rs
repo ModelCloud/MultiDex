@@ -576,12 +576,12 @@ async fn project_diagnostic_uses_the_current_file_and_ignores_its_provider() -> 
     );
     std::fs::write(
         &path,
-        "[tui]\nstatus_line_provider = 42\nvim_mode_default = 43\n",
+        "ignored_setting = true\n[tui]\nstatus_line_provider = 42\nvim_mode_default = 43\n",
     )?;
     let error = first_layer_config_error_from_entries(&[layer])
         .await
         .expect("invalid vim setting");
-    assert_eq!((error.path, error.range.start.line), (path, 3));
+    assert_eq!((error.path, error.range.start.line), (path, 4));
     assert!(error.message.contains("43"), "{}", error.message);
     Ok(())
 }
@@ -1310,15 +1310,99 @@ async fn local_layers_keep_raw_paths_order_and_legacy_requirements() {
 }
 
 #[test]
-fn project_config_cannot_change_system_proxy_routing_or_credential_masking() {
+fn project_config_cannot_override_guardian_v3_prompts_limits_or_shadow_toggle() {
+    let mut project: TomlValue = toml::toml! {
+        [features.guardianv3]
+        max_instruction_tokens = 1
+        shadow_board_limit_mib = 512
+        shadow_enabled = true
+        [features.guardianv3.housekeeper]
+        routing_instructions = "Use project routing"
+        batch_timeout_ms = 15000
+        [features.guardianv3.reviewer]
+        retrieval_instructions = "Use project retrieval"
+    }
+    .into();
+    let mut user: TomlValue = toml::toml! {
+        [features.guardianv3]
+        max_instruction_tokens = 200
+        [features.guardianv3.housekeeper]
+        routing_instructions = "Use my routing"
+    }
+    .into();
+
+    let ignored = sanitize_project_config(
+        &mut project,
+        CredentialBrokerProjectState::Unconfigured,
+        &[],
+    );
+    merge_toml_values(&mut user, &project);
+
+    assert_eq!(
+        ignored,
+        [
+            "features.guardianv3.max_instruction_tokens",
+            "features.guardianv3.shadow_board_limit_mib",
+            "features.guardianv3.shadow_enabled",
+            "features.guardianv3.housekeeper.routing_instructions",
+            "features.guardianv3.reviewer.retrieval_instructions",
+        ]
+    );
+    assert_eq!(
+        user,
+        toml::toml! {
+            [features.guardianv3]
+            max_instruction_tokens = 200
+            [features.guardianv3.housekeeper]
+            routing_instructions = "Use my routing"
+            batch_timeout_ms = 15000
+            [features.guardianv3.reviewer]
+        }
+        .into()
+    );
+}
+
+#[test]
+fn project_config_ignores_positional_guardian_v3_settings() {
+    let mut project: TomlValue =
+        toml::from_str("features.guardianv3 = [512, true, true, true, {}, {}, 1]").unwrap();
+    let sanitize = |project: &mut TomlValue| {
+        sanitize_project_config(project, CredentialBrokerProjectState::Unconfigured, &[])
+    };
+    assert_eq!(sanitize(&mut project), ["features.guardianv3"]);
+    assert!(project["features"].get("guardianv3").is_none());
+
+    let mut project: TomlValue = toml::toml! {
+        [features.guardianv3]
+        enabled = true
+        housekeeper = ["Use project routing", 15000]
+        reviewer = ["Use project retrieval"]
+    }
+    .into();
+    assert_eq!(
+        sanitize(&mut project),
+        [
+            "features.guardianv3.housekeeper",
+            "features.guardianv3.reviewer"
+        ]
+    );
+    assert_eq!(
+        project,
+        toml::toml! { [features.guardianv3] enabled = true }.into()
+    );
+}
+
+#[test]
+fn project_config_cannot_change_protected_features() {
     for key in [
         "respect_system_proxy",
         "system_proxy_fallback",
         "credential_masking",
+        "guardianv3.shadow_enabled",
     ] {
         for enabled in [false, true] {
             let mut config: TomlValue =
-                toml::from_str(&format!("[features]\n{key} = {enabled}\nplugins = true"))
+                toml::from_str(&format!("[features]\n'{key}' = {enabled}\nplugins = true"))
                     .expect("valid project config");
             let ignored = sanitize_project_config(
                 &mut config,
@@ -1364,5 +1448,101 @@ fn otel_headers_helper_interval_must_be_positive() {
     assert_eq!(
         otel.headers_helper_refresh_interval_ms.unwrap().get(),
         900000
+    );
+}
+
+#[tokio::test]
+async fn guardian_refresh_validates_fallback_after_merging_retained_layers() {
+    let mut stack = ConfigLayerStack::new(
+        vec![
+            ConfigLayerEntry::new(
+                ConfigLayerSource::EnterpriseManaged {
+                    id: "workspace".into(),
+                    name: "Workspace".into(),
+                },
+                toml::from_str("[auto_review]\npolicy = 'old policy'").unwrap(),
+            ),
+            ConfigLayerEntry::new(
+                ConfigLayerSource::SessionFlags,
+                toml::from_str("model = 'session-model'").unwrap(),
+            ),
+        ],
+        ConfigRequirements {
+            allow_login_shell: Some(crate::Sourced::new(
+                /*value*/ false,
+                RequirementSource::Unknown,
+            )),
+            ..Default::default()
+        },
+        ConfigRequirementsToml {
+            allow_login_shell: Some(false),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let home = tempdir().unwrap();
+    let path = home.path().join("managed.toml");
+    std::fs::write(&path, "sandbox_mode = 'invalid'").unwrap();
+    let overrides = LoaderOverrides::with_managed_config_path_for_tests(path);
+    let load = |cloud_config_bundle, revision| {
+        load_guardian_policy_snapshot(
+            &TestFileSystem,
+            home.path(),
+            &overrides,
+            cloud_config_bundle,
+            revision,
+        )
+    };
+    let bundle =
+        crate::test_support::CloudConfigBundleFixture::enterprise_config("model = 'irrelevant'")
+            .add_enterprise_config("auto_review = 1")
+            .add_enterprise_config("auto_review.policy = 'lower priority'")
+            .add_enterprise_requirement("allowed_approvals_reviewers = ['auto_review']")
+            .into_loader();
+    let snapshot = load(&bundle, /*revision*/ 1).await.unwrap();
+    let before = stack.effective_config();
+    let mut retained = stack.clone();
+    stack.apply_guardian_policy(&snapshot);
+    retained.retain_guardian_policy_from(&stack);
+    assert_eq!(retained, stack);
+    assert!(
+        stack
+            .requirements()
+            .approvals_reviewer
+            .can_set(&codex_protocol::config_types::ApprovalsReviewer::User)
+            .is_err()
+    );
+    assert_eq!(stack.effective_config(), before);
+    assert_eq!(
+        stack.requirements().allow_login_shell,
+        Some(crate::Sourced::new(
+            /*value*/ false,
+            RequirementSource::Unknown
+        ))
+    );
+    assert!(stack.guardian_config().is_err());
+
+    let local = stack
+        .clone()
+        .with_session_config(toml::from_str("auto_review.policy = 'local'").unwrap())
+        .unwrap();
+    assert_eq!(
+        local.guardian_config().unwrap(),
+        crate::config_toml::AutoReviewToml {
+            policy: Some("local".to_owned()),
+            ..Default::default()
+        }
+    );
+    // Removing the workspace bundle must not revive its old managed fallback.
+    let removed = load(
+        &crate::CloudConfigBundleLoader::default(),
+        snapshot.revision + 1,
+    )
+    .await
+    .unwrap();
+    stack.apply_guardian_policy(&removed);
+    assert_eq!(
+        stack.guardian_config().unwrap(),
+        crate::config_toml::AutoReviewToml::default()
     );
 }

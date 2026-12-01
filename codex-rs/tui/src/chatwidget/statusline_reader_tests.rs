@@ -86,7 +86,7 @@ async fn custom_statusline_requests_headline_and_billing_with_no_native_items() 
             server: "fixture".into(),
             tool: "line".into(),
         })));
-    chat.set_feature_enabled(Feature::TuiExtensionsStatusLine, /*enabled*/ true);
+    chat.statusline_feature_enabled = true;
     chat.refresh_status_line();
 
     let events: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
@@ -111,14 +111,13 @@ async fn statusline_reader_waits_for_the_displayed_thread_and_keeps_its_result()
     chat.local_settings.tui.status_line = Some(Vec::new());
     chat.thread_id = Some(ThreadId::new());
     chat.local_settings.tui.status_line_provider = Some(selected.clone());
-    chat.set_feature_enabled(Feature::TuiExtensionsStatusLine, /*enabled*/ false);
     chat.refresh_status_line();
     assert!(read_events(&mut rx).is_empty());
 
     chat.local_settings.tui.status_line_provider = Some(Box::new(StatusLineSelection::Builtin(
         BuiltinStatusLine::Default,
     )));
-    chat.set_feature_enabled(Feature::TuiExtensionsStatusLine, /*enabled*/ true);
+    chat.statusline_feature_enabled = true;
     chat.refresh_status_line();
     assert!(read_events(&mut rx).is_empty());
     chat.thread_id = None;
@@ -145,14 +144,16 @@ async fn statusline_reader_waits_for_the_displayed_thread_and_keeps_its_result()
         &server,
         &metrics,
         &app_config,
-    );
+    )
+    .await;
     chat.refresh_status_line();
     let ready = footer(&chat).unwrap();
     insta::assert_snapshot!(format!("{initializing}\n{ready}"), @"
     Initializing…
     Ready
     ");
-    chat.handle_statusline_read(finish(token, /*root*/ None), &server, &metrics, &app_config);
+    chat.handle_statusline_read(finish(token, /*root*/ None), &server, &metrics, &app_config)
+        .await;
     chat.refresh_status_line();
     assert_eq!(footer(&chat).as_deref(), Some(""));
     assert!(!render_bottom_popup(&chat, /*width*/ 80).contains("native-agent-label"));
@@ -165,16 +166,18 @@ async fn statusline_reader_waits_for_the_displayed_thread_and_keeps_its_result()
     chat.read_only_history = false;
     chat.refresh_status_line();
     let [resumed] = read_events(&mut rx).try_into().unwrap();
-    chat.handle_statusline_read(finish(token, /*root*/ None), &server, &metrics, &app_config);
+    chat.handle_statusline_read(finish(token, /*root*/ None), &server, &metrics, &app_config)
+        .await;
     assert_eq!(footer(&chat).as_deref(), Some("Initializing…"));
     let token = resumed.token;
     chat.primary_environment_cwd = Some(crate::session_state::EnvironmentCwd {
-        path: LegacyAppPathString::from_path(chat.config.cwd.join("executor-checkout").as_path()),
+        path: chat.config.cwd.join("executor-checkout").into(),
         is_server_local: false,
+        cwd_is_only_root: true,
     });
     chat.refresh_status_line();
     assert!(read_events(&mut rx).is_empty());
-    chat.current_cwd = Some(chat.config.cwd.join("another-project").to_path_buf());
+    chat.current_cwd = chat.config.cwd.join("another-project").into();
     let (reply, snapshot) = oneshot::channel();
     chat.handle_statusline_read(
         StatuslineReadEvent {
@@ -184,7 +187,8 @@ async fn statusline_reader_waits_for_the_displayed_thread_and_keeps_its_result()
         &server,
         &metrics,
         &app_config,
-    );
+    )
+    .await;
     assert!(snapshot.await.is_err());
     let [replacement] = read_events(&mut rx).try_into().unwrap();
     assert_eq!(footer(&chat).as_deref(), Some("Initializing…"));
@@ -196,7 +200,8 @@ async fn statusline_reader_waits_for_the_displayed_thread_and_keeps_its_result()
         &server,
         &metrics,
         &app_config,
-    );
+    )
+    .await;
     assert_eq!(footer(&chat).as_deref(), Some("Initializing…"));
     assert!(collector.snapshot().is_empty());
 }
@@ -224,7 +229,7 @@ impl Reader {
             ThreadParamsMode::Cloud,
         );
         chat.thread_id = Some(ThreadId::new());
-        chat.set_feature_enabled(Feature::TuiExtensionsStatusLine, /*enabled*/ true);
+        chat.statusline_feature_enabled = true;
         chat.local_settings.tui.status_line_provider =
             Some(Box::new(StatusLineSelection::Mcp(StatusLineProviderId {
                 server: "fixture".into(),
@@ -247,15 +252,16 @@ impl Reader {
         reader
     }
 
-    fn handle(&mut self, event: StatuslineReadEvent) {
+    async fn handle(&mut self, event: StatuslineReadEvent) {
         self.chat
-            .handle_statusline_read(event, &self.owner, &self.metrics, &self.app_config);
+            .handle_statusline_read(event, &self.owner, &self.metrics, &self.app_config)
+            .await;
     }
 
     async fn dispatch(&mut self) {
         while let Some(event) = self.events.recv().await {
             if let AppEvent::StatuslineRead(event) = event {
-                self.handle(event);
+                self.handle(event).await;
                 return;
             }
         }
@@ -603,7 +609,9 @@ async fn statusline_changing_provider_or_reconnecting_discards_the_previous_read
         held.closed().await;
         for result in [Ok(UiTree(None)), Err(Failure::Snapshot)] {
             let step = ReadStep::Finished(reader.owner.backend_id(), result);
-            reader.handle(StatuslineReadEvent { token: old, step });
+            reader
+                .handle(StatuslineReadEvent { token: old, step })
+                .await;
         }
         assert_eq!(footer(&reader.chat).as_deref(), Some("Initializing…"));
         held = next;

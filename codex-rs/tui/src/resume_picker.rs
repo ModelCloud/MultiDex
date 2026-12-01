@@ -640,7 +640,7 @@ async fn run_resume_picker_with_launch_context(
             .map(AppServerSession::backend_id)
             .collect(),
         use_theme_colors: local_settings.tui.status_line_use_colors,
-        copy_on_select: local_settings.copy_on_select(&codex_terminal_detection::terminal_info()),
+        copy_on_select: local_settings.copy_on_select(),
         copy_on_select_clear_selection: local_settings.tui.copy_on_select_clear_selection,
         mouse_scroll_speed: local_settings.tui.mouse_scroll_speed.unwrap_or(1.0),
         show_all,
@@ -698,7 +698,7 @@ pub async fn run_fork_picker_with_app_server(
             .into_iter()
             .collect(),
         use_theme_colors: local_settings.tui.status_line_use_colors,
-        copy_on_select: local_settings.copy_on_select(&codex_terminal_detection::terminal_info()),
+        copy_on_select: local_settings.copy_on_select(),
         copy_on_select_clear_selection: local_settings.tui.copy_on_select_clear_selection,
         mouse_scroll_speed: local_settings.tui.mouse_scroll_speed.unwrap_or(1.0),
         show_all,
@@ -781,6 +781,7 @@ async fn run_session_picker_event_loop(
     state.copy_on_select = options.copy_on_select;
     state.copy_on_select_clear_selection = options.copy_on_select_clear_selection;
     state.mouse_scroll_speed = options.mouse_scroll_speed;
+    state.bidi_layout = alt.tui.terminal.bidi_layout;
     state.density = options.initial_density;
     state.view_persistence = options.view_persistence;
     state.keymap = options.keymap;
@@ -1148,6 +1149,7 @@ struct PickerState {
     copy_on_select: bool,
     copy_on_select_clear_selection: bool,
     mouse_scroll_speed: f64,
+    bidi_layout: bool,
     // Resolve local filesystem membership once per cwd for each page-loading cycle.
     local_cwd_matches: HashMap<PathBuf, bool>,
     requester: FrameRequester,
@@ -1187,6 +1189,7 @@ struct PickerState {
     transcript_cells: HashMap<(BackendId, ThreadId), SessionTranscriptState>,
     pending_transcript_open: Option<(BackendId, ThreadId)>,
     unread: HashMap<(BackendId, ThreadId), String>,
+    overlay_backend_id: BackendId,
     overlay_receipt: Option<PickerLoadRequest>,
     pending_transcript_cancellation: Option<oneshot::Sender<()>>,
     transcript_loading_frame_shown: bool,
@@ -1371,6 +1374,7 @@ impl PickerState {
             copy_on_select: false,
             copy_on_select_clear_selection: false,
             mouse_scroll_speed: 1.0,
+            bidi_layout: false,
             requester,
             relative_time_reference: None,
             pagination: PaginationState::new(),
@@ -1409,6 +1413,7 @@ impl PickerState {
             transcript_cells: HashMap::new(),
             pending_transcript_open: None,
             unread: HashMap::new(),
+            overlay_backend_id: backend_id,
             overlay_receipt: None,
             pending_transcript_cancellation: None,
             transcript_loading_frame_shown: false,
@@ -1522,6 +1527,7 @@ impl PickerState {
             self.keymap.pager.clone(),
             self.copy_on_select,
             self.mouse_scroll_speed,
+            self.bidi_layout,
         )
         .with_copy_on_select_clear_selection(self.copy_on_select_clear_selection);
         if let Overlay::Transcript(view) = &mut overlay {
@@ -1537,6 +1543,7 @@ impl PickerState {
                     thread_id,
                     revision,
                 });
+        self.overlay_backend_id = backend_id;
         self.overlay = Some(overlay);
         self.pending_transcript_open = None;
         self.transcript_loading_frame_shown = false;
@@ -1560,6 +1567,14 @@ impl PickerState {
             && let Some(receipt) = self.overlay_receipt.take()
         {
             (self.picker_loader)(receipt);
+        }
+        if let Overlay::Transcript(transcript) = overlay
+            && let Some(thread_id) = transcript.pending_thread_link.take()
+        {
+            tui.set_mouse_capture(crate::tui::MouseCapture::Inherit)?;
+            self.overlay = None;
+            self.open_thread_transcript(self.overlay_backend_id, thread_id);
+            return Ok(());
         }
         if overlay.is_done() {
             self.overlay = None;
@@ -1590,7 +1605,10 @@ impl PickerState {
             self.request_frame();
             return;
         };
-        let backend_id = row.backend_id.unwrap_or(self.backend_id);
+        self.open_thread_transcript(row.backend_id.unwrap_or(self.backend_id), thread_id);
+    }
+
+    fn open_thread_transcript(&mut self, backend_id: BackendId, thread_id: ThreadId) {
         let key = (backend_id, thread_id);
         self.pending_transcript_open = Some(key);
         self.transcript_loading_frame_shown = false;
@@ -4164,6 +4182,14 @@ fn format_timestamp(ts: DateTime<Utc>, clock_format: ClockFormat) -> String {
     .to_string()
 }
 
+pub(crate) fn loading_sessions_line() -> Line<'static> {
+    Line::from(
+        "Loading sessions…"
+            .set_style(secondary_text_style())
+            .italic(),
+    )
+}
+
 fn render_empty_state_line(state: &PickerState) -> Line<'static> {
     if !state.query.is_empty() {
         if state.search_state.is_active()
@@ -4188,12 +4214,7 @@ fn render_empty_state_line(state: &PickerState) -> Line<'static> {
 
     if state.pagination.is_loading() {
         if state.all_rows.is_empty() && state.pagination.num_scanned_files == 0 {
-            return vec![
-                "Loading sessions…"
-                    .set_style(secondary_text_style())
-                    .italic(),
-            ]
-            .into();
+            return loading_sessions_line();
         }
         return vec![
             "Loading older sessions…"
@@ -4879,7 +4900,7 @@ mod tests {
         state.cloud_backends.insert(state.backend_id);
         insta::assert_snapshot!(
             render_expanded_session_details(&row, &state, /*width*/ 53)[0].to_string(),
-            @"  │ Session:    ☁︎ feat(tui): add raw scrollback mode…"
+            @"  │ Session:    ☁️ feat(tui): add raw scrollback mod…"
         );
         assert!(rendered.contains("Branch:      codex/raw-scrollback-mode"));
         assert!(rendered.contains("Conversation:"));
@@ -5229,7 +5250,7 @@ mod tests {
             )[0]
                 .to_string()
                 .trim_end(),
-            @"  42s ago     ☁︎ Fix resume p…"
+            @"  42s ago     ☁️ Fix resume …"
         );
     }
 
@@ -5965,8 +5986,6 @@ mod tests {
 
     #[tokio::test]
     async fn loaded_transcript_waits_for_loading_frame_before_opening_overlay() {
-        use crate::history_cell::PlainHistoryCell;
-
         let thread_id = ThreadId::new();
         let (tx, mut receipts) = tokio::sync::mpsc::unbounded_channel();
         let mut state = PickerState::new(
@@ -5989,8 +6008,13 @@ mod tests {
         let owner = BackendId::new();
         let key = (owner, thread_id);
         state.pending_transcript_open = Some(key);
-        let cells: TranscriptCells =
-            vec![Arc::new(PlainHistoryCell::new(vec!["transcript".into()]))];
+        state.bidi_layout = true;
+        let cells: TranscriptCells = vec![Arc::new(crate::history_cell::new_user_prompt(
+            "transcript שלום".into(),
+            vec![],
+            vec![],
+            vec![],
+        ))];
 
         state
             .transcript_cells
@@ -6093,6 +6117,7 @@ mod tests {
             .iter()
             .map(ratatui::buffer::Cell::symbol)
             .collect::<String>();
+        assert!(text.contains("transcript םולש"), "{text}");
         assert!(text.contains("BAtail"), "Find query: {text}");
 
         state.overlay = None;
@@ -6111,6 +6136,80 @@ mod tests {
             frames
                 .try_recv()
                 .expect("redraw even when the routed key has no effect");
+        }
+    }
+
+    #[tokio::test]
+    async fn linked_transcript_handoff_restores_mouse_capture() {
+        use crate::tui::MouseCapture;
+
+        for outcome in ["canceled", "failed", "loaded"] {
+            let mut state = PickerState::new(
+                BackendId::new(),
+                FrameRequester::test_dummy(),
+                page_only_loader(|_| {}),
+                ProviderFilter::MatchDefault(String::from("openai")),
+                /*show_all*/ true,
+                /*filter_cwd*/ None,
+                SessionPickerAction::Resume,
+            );
+            let thread_id = ThreadId::new();
+            let key = (state.backend_id, thread_id);
+            state.overlay = Some(Overlay::new_transcript(
+                Vec::new(),
+                state.keymap.pager.clone(),
+                state.copy_on_select,
+                state.mouse_scroll_speed,
+                state.bidi_layout,
+            ));
+            let mut tui = crate::tui::test_support::make_test_tui().expect("tui");
+            state
+                .handle_overlay_event(&mut tui, TuiEvent::Draw)
+                .unwrap();
+            assert_eq!(tui.mouse_capture, MouseCapture::Enabled);
+            let Some(Overlay::Transcript(transcript)) = &mut state.overlay else {
+                panic!("transcript preview");
+            };
+            transcript.pending_thread_link = Some(thread_id);
+            state
+                .handle_overlay_event(&mut tui, TuiEvent::Draw)
+                .unwrap();
+            assert_eq!(state.pending_transcript_open, Some(key));
+            assert_eq!(tui.mouse_capture, MouseCapture::Inherit);
+
+            if outcome == "canceled" {
+                state
+                    .handle_transcript_loading_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+            } else {
+                let transcript = if outcome == "failed" {
+                    Err(std::io::Error::other("failed"))
+                } else {
+                    Ok(LoadedTranscript {
+                        cells: Vec::new(),
+                        unread_revision: None,
+                    })
+                };
+                state
+                    .handle_background_event(BackgroundEvent::Transcript {
+                        backend_id: key.0,
+                        thread_id,
+                        transcript,
+                    })
+                    .await
+                    .unwrap();
+            }
+            assert_eq!(tui.mouse_capture, MouseCapture::Inherit);
+            if outcome == "loaded" {
+                assert!(state.note_transcript_loading_frame_drawn());
+                state.open_pending_transcript_if_ready();
+                state
+                    .handle_overlay_event(&mut tui, TuiEvent::Draw)
+                    .unwrap();
+                assert_eq!(tui.mouse_capture, MouseCapture::Enabled);
+            } else {
+                assert!(state.overlay.is_none());
+                assert_eq!(state.pending_transcript_open, None);
+            }
         }
     }
 
@@ -7648,6 +7747,7 @@ session_picker_view = "dense"
             section_entered_at: None,
             project_id: None,
             daybreak_enabled: None,
+            daybreak_program_propagation_enrolled: None,
             history_mode: Default::default(),
             model_provider: String::from("openai"),
             model: None,
@@ -7657,7 +7757,7 @@ session_picker_view = "dense"
             recency_at: Some(2),
             status: codex_app_server_protocol::ThreadStatus::Idle,
             path: None,
-            cwd: test_path_buf("/tmp").abs(),
+            cwd: test_path_buf("/tmp").abs().into(),
             cli_version: String::from("0.0.0"),
             source: codex_app_server_protocol::SessionSource::Cli,
             can_accept_direct_input: None,
@@ -7696,6 +7796,7 @@ session_picker_view = "dense"
             section_entered_at: None,
             project_id: None,
             daybreak_enabled: None,
+            daybreak_program_propagation_enrolled: None,
             history_mode: Default::default(),
             model_provider: String::from("openai"),
             model: None,
@@ -7705,7 +7806,7 @@ session_picker_view = "dense"
             recency_at: Some(2),
             status: codex_app_server_protocol::ThreadStatus::Idle,
             path: None,
-            cwd: test_path_buf("/tmp").abs(),
+            cwd: test_path_buf("/tmp").abs().into(),
             cli_version: String::from("0.0.0"),
             source: codex_app_server_protocol::SessionSource::Cli,
             can_accept_direct_input: None,
@@ -7799,6 +7900,7 @@ session_picker_view = "dense"
             section_entered_at: None,
             project_id: None,
             daybreak_enabled: None,
+            daybreak_program_propagation_enrolled: None,
             history_mode: Default::default(),
             model_provider: String::from("openai"),
             model: None,
@@ -7808,7 +7910,7 @@ session_picker_view = "dense"
             recency_at: Some(2),
             status: codex_app_server_protocol::ThreadStatus::Idle,
             path: None,
-            cwd: test_path_buf("/tmp").abs(),
+            cwd: test_path_buf("/tmp").abs().into(),
             cli_version: String::from("0.0.0"),
             source: codex_app_server_protocol::SessionSource::Cli,
             can_accept_direct_input: None,
@@ -7879,6 +7981,7 @@ session_picker_view = "dense"
             section_entered_at: None,
             project_id: None,
             daybreak_enabled: None,
+            daybreak_program_propagation_enrolled: None,
             history_mode: Default::default(),
             model_provider: String::from("openai"),
             model: None,
@@ -7888,7 +7991,7 @@ session_picker_view = "dense"
             recency_at: Some(2),
             status: codex_app_server_protocol::ThreadStatus::Idle,
             path: None,
-            cwd: test_path_buf("/tmp").abs(),
+            cwd: test_path_buf("/tmp").abs().into(),
             cli_version: String::from("0.0.0"),
             source: codex_app_server_protocol::SessionSource::Cli,
             can_accept_direct_input: None,

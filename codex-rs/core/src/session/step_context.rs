@@ -19,6 +19,7 @@ use codex_model_provider_info::AMAZON_BEDROCK_RUNTIME_PROVIDER_ID;
 use codex_model_provider_info::GCP_PROVIDER_ID;
 use codex_otel::SessionTelemetry;
 use codex_plugin::ExecutorPluginHookSource;
+use codex_protocol::config_types::ModeKind;
 use codex_protocol::items::ModelInvocationContext;
 use codex_protocol::protocol::TurnContextItem;
 use tokio_util::sync::CancellationToken;
@@ -30,6 +31,9 @@ pub(crate) struct StepContext {
     pub(crate) sampled_through_sequence: Option<u64>,
     /// Final serving value for this invocation; retained by its code cell across waits.
     pub(crate) serving_assessment: Option<Arc<crate::guardian::ServingAssessment>>,
+    /// Existing serving review flag, retained only for shadow logging.
+    pub(crate) guardian_probe: Option<bool>,
+    pub(crate) hook_rewrote_input: bool,
     pub(crate) turn: Arc<TurnContext>,
     /// Cancels work owned by this turn, independently of steers or session shutdown.
     pub(crate) turn_cancellation: CancellationToken,
@@ -39,6 +43,8 @@ pub(crate) struct StepContext {
     pub(crate) realtime: RealtimeConversationSnapshot,
     /// One immutable settings version captured before request preparation.
     pub(crate) settings: Arc<ResolvedStepSettings>,
+    /// None until the first Plan turn. Carried into replacement context during compaction.
+    pub(crate) active_collaboration_mode: Option<ModeKind>,
     /// Frozen turn preferences resolved against this step's captured model.
     pub(crate) token_budget: Option<TokenBudgetConfig>,
     /// Telemetry context tagged with this sampling request's model.
@@ -59,6 +65,13 @@ pub(crate) struct StepContext {
 }
 
 impl StepContext {
+    /// A hook rewrite retains the call ID, so even later scores for that ID cover the old action.
+    pub(crate) fn mark_hook_input_rewritten(&mut self) {
+        self.serving_assessment = None;
+        self.guardian_probe = None;
+        self.hook_rewrote_input = true;
+    }
+
     /// Feature that selects the tool layout of new windows on this route.
     pub(crate) fn incremental_tools_feature(&self) -> Option<Feature> {
         if self.settings.model_info.use_responses_lite {
@@ -100,7 +113,10 @@ impl StepContext {
 
     /// Persist the context captured for this request, even after a live update.
     pub(crate) fn to_turn_context_item(&self) -> TurnContextItem {
-        let mut item = self.turn.to_turn_context_item();
+        let mut item = self.turn.context_item_with_mode(
+            self.active_collaboration_mode
+                .map(|_| self.settings.effective_collaboration_mode()),
+        );
         item.realtime_active = Some(self.realtime.active);
         item
     }
