@@ -20,11 +20,10 @@ use crate::config::Config;
 use crate::session::multi_agents::resolve_usage_hints;
 use crate::session::session::Session;
 use crate::session::step_context::StepContext;
-use codex_prompts::ResolvedModelMessages;
+use codex_prompts::ResolvedMultiAgentMessages;
 use codex_protocol::AgentPath;
 use codex_protocol::error::CodexErr;
 use codex_protocol::openai_models::ReasoningEffort;
-use codex_protocol::protocol::MultiAgentVersion;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::SubAgentSource;
 use codex_tool_call_id::ToolCallId;
@@ -45,6 +44,7 @@ pub struct ThreadCreateRequest {
     pub review_ref: Option<String>,
     /// GitHub pull request number to review and discuss.
     pub review_pull_request: Option<u64>,
+    pub service_tier: Option<String>,
 }
 
 pub(crate) struct ThreadSpawnRequest {
@@ -60,6 +60,7 @@ pub(crate) struct ThreadSpawnRequest {
     pub review_repository: Option<String>,
     pub review_ref: Option<String>,
     pub review_pull_request: Option<u64>,
+    pub service_tier: Option<String>,
 }
 
 impl ThreadSpawnRequest {
@@ -85,6 +86,7 @@ impl ThreadSpawnRequest {
                 review_repository: self.review_repository,
                 review_ref: self.review_ref,
                 review_pull_request: self.review_pull_request,
+                service_tier: self.service_tier,
             },
             self.message,
         ))
@@ -170,6 +172,7 @@ pub(crate) async fn prepare(
         review_repository,
         review_ref,
         review_pull_request,
+        service_tier,
     } = request;
     let role_name = agent_type
         .as_deref()
@@ -198,6 +201,7 @@ pub(crate) async fn prepare(
             provider: provider.as_deref(),
             model: model.as_deref(),
             reasoning_effort,
+            service_tier,
         },
     )
     .await
@@ -206,6 +210,7 @@ pub(crate) async fn prepare(
         mut config,
         role_name,
         models_manager,
+        service_tier,
     } = prepared;
     let is_reviewer = role_name.as_deref() == Some("reviewer");
     let task_name = turn
@@ -250,7 +255,7 @@ pub(crate) async fn prepare(
         agent_role: role_name,
     });
     let multi_agent_v2_usage_hints = if matches!(fork_mode, Some(SpawnAgentForkMode::FullHistory))
-        && turn.multi_agent_version == MultiAgentVersion::V2
+        && turn.multi_agent_version.uses_v2_runtime()
     {
         // A fork that also changed provider resolves the child model against the
         // destination provider's catalog, not the caller's session manager.
@@ -265,10 +270,10 @@ pub(crate) async fn prepare(
             ),
             _ => None,
         };
-        let child_multi_agent_messages = ResolvedModelMessages::from_model(
-            child_model_info.as_ref().unwrap_or(turn.model_info()),
-        )
-        .multi_agent();
+        let child_multi_agent_messages = ResolvedMultiAgentMessages::for_roles(
+            turn.multi_agent_version,
+            Some(child_model_info.as_ref().unwrap_or(turn.model_info())),
+        );
         Some(resolve_usage_hints(
             &config.multi_agent_v2,
             child_multi_agent_messages,
@@ -282,6 +287,7 @@ pub(crate) async fn prepare(
             config,
             source: spawn_source,
             options: SpawnAgentOptions {
+                service_tier,
                 request_country: step_context.settings.request_country().clone(),
                 fork_parent_spawn_call_id: fork_mode.as_ref().map(|_| call_id.to_string()),
                 fork_mode,

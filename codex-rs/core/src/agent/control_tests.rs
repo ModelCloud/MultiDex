@@ -56,6 +56,7 @@ use codex_login::AuthManager;
 use codex_login::CodexAuth;
 use codex_models_manager::manager::ModelCatalogSettings;
 use codex_models_manager::model_info::model_info_from_slug;
+use codex_prompts::ResolvedIncrementalToolMessages;
 use codex_protocol::AgentPath;
 use codex_protocol::RequestCountry;
 use codex_protocol::ResponseItemId;
@@ -567,7 +568,6 @@ async fn on_event_updates_status_from_task_complete() {
                 misalignment: None,
                 message: "denied".to_string(),
                 codex_error_info: None,
-                rejected_audio_file_ids: Vec::new(),
             }),
             AgentStatus::Errored("denied".to_string()),
         ),
@@ -592,7 +592,6 @@ async fn on_event_updates_status_from_error() {
         misalignment: None,
         message: "boom".to_string(),
         codex_error_info: None,
-        rejected_audio_file_ids: Vec::new(),
     }));
 
     let expected = AgentStatus::Errored("boom".to_string());
@@ -2582,6 +2581,7 @@ async fn spawn_agent_fork_from_paginated_parent_uses_model_context_prefix(
                 ThreadSettingsAppliedEvent {
                     thread_id: Some(parent_thread_id),
                     thread_settings: ThreadSettingsSnapshot {
+                        spawn_service_tier_override: None,
                         disabled_plugin_ids: Vec::new(),
                         guardian_retention: None,
                         model: "parent-only-model".to_string(),
@@ -2701,9 +2701,10 @@ async fn spawn_agent_fork_from_paginated_parent_uses_model_context_prefix(
         !copied_prefix.iter().any(|line| {
             matches!(
                 &line.item,
-                RolloutItem::EventMsg(
-                    EventMsg::ItemCompleted(_) | EventMsg::ThreadSettingsApplied(_)
-                )
+                RolloutItem::EventMsg {
+                    event: EventMsg::ItemCompleted(_) | EventMsg::ThreadSettingsApplied(_),
+                    ..
+                }
             )
         }),
         "copied non-structural presentation and metadata records should not enter the child rollout"
@@ -2868,6 +2869,7 @@ async fn spawn_agent_fork_sanitizes_inherited_compaction_metadata() {
         session_id: parent_thread.session.session_id(),
         root_turn_id: "parent-turn".to_string(),
         response_id: "parent-response".to_string(),
+        model: None,
         usage: parent_usage.clone(),
         turn_token_usage: parent_usage.clone(),
         thread_token_usage: parent_usage,
@@ -2929,6 +2931,7 @@ async fn spawn_agent_fork_sanitizes_inherited_compaction_metadata() {
         .session
         .record_observed_response_completed(
             turn_context.as_ref(),
+            Some(&turn_context.initial_settings),
             "child-response",
             Some(&child_usage),
             /*usage_metadata*/ None,
@@ -2992,6 +2995,7 @@ async fn spawn_agent_fork_sanitizes_inherited_compaction_metadata() {
             session_id: child_thread.session.session_id(),
             root_turn_id: turn_context.sub_id.clone(),
             response_id: "child-response".to_string(),
+            model: Some(turn_context.model_info().slug.clone()),
             usage: child_usage.clone(),
             turn_token_usage: child_usage.clone(),
             thread_token_usage: child_usage,
@@ -3454,6 +3458,7 @@ async fn spawn_agent_fork_strips_parent_usage_hints_from_compacted_history() {
     let turn_context = parent_thread.session.new_default_turn().await;
     let parent_spawn_call_id = "spawn-call-compacted-usage-hints".to_string();
     let catalog_role = |base: &str| MultiAgentRoleInstructions::Composed {
+        version: codex_protocol::protocol::MultiAgentVersion::V2,
         base: base.to_string(),
         omit_update_plan_instructions: false,
         max_concurrency: 2,
@@ -3473,7 +3478,9 @@ async fn spawn_agent_fork_strips_parent_usage_hints_from_compacted_history() {
         tools: Arc::from([serde_json::json!({"type": "function", "name": "compacted_tool"})]),
     };
     let tools_update = ContextualUserFragment::into(IncrementalToolsUpdate(
-        codex_prompts::ResolvedIncrementalToolMessages::default().tool_update_hint,
+        ResolvedIncrementalToolMessages::default()
+            .tool_update_hint
+            .as_cow(),
     ));
     let replacement_history = vec![
         tools_update.clone(),
@@ -4050,7 +4057,9 @@ async fn spawn_agent_full_fork_legacy_compaction_rebuilds_child_instructions_onc
         ]);
         rollout_items.push(rollout_response_item(ContextualUserFragment::into(
             IncrementalToolsUpdate(
-                codex_prompts::ResolvedIncrementalToolMessages::default().tool_update_hint,
+                ResolvedIncrementalToolMessages::default()
+                    .tool_update_hint
+                    .as_cow(),
             ),
         )));
         rollout_items.push(rollout_response_item(ResponseItem::AdditionalTools {
@@ -4640,12 +4649,10 @@ fn terminal_result_writes_require_confirmation_after_the_parent_claims_mail() {
     let count = Arc::new(std::sync::atomic::AtomicUsize::default());
     let publish = || {
         MessageDelivery::publish(
-            ThreadId::new(),
-            /*source_tool_call_id*/ None,
+            &AgentCommunicationContext::new(AgentCommunicationKind::Result, ThreadId::new()),
             &[],
             Some(&count),
         )
-        .unwrap()
     };
     let parent = ThreadId::new();
     drop(publish().consumed(parent));

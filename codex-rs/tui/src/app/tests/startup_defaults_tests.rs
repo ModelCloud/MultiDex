@@ -26,10 +26,12 @@ pub(super) async fn run_startup_for_test(
     selection: SessionSelection,
     app_server_target: AppServerTarget,
 ) -> Result<AppExitInfo> {
+    let local_settings = crate::test_support::client_settings(&config);
     crate::boxed_future!(App::run(
         tui,
         initial_backends,
         config.clone(),
+        local_settings,
         Default::default(),
         config.cwd.to_path_buf(),
         backend_selection::BackendPreferenceContext::new(
@@ -47,6 +49,7 @@ pub(super) async fn run_startup_for_test(
         /*initial_prompt*/ None,
         Vec::new(),
         selection,
+        /*initial_resume_config*/ None,
         codex_feedback::CodexFeedback::new(),
         /*is_first_run*/ false,
         /*should_prompt_windows_sandbox_nux_at_startup*/ false,
@@ -72,7 +75,7 @@ async fn agents_overview_startup_restores_saved_grouping() -> Result<()> {
         home.path().join("config.toml"),
         "[tui]\nagents_overview_grouping = \"status\"\nanimations = false\n",
     )?;
-    let config = ConfigBuilder::default()
+    let mut config = ConfigBuilder::default()
         .codex_home(home.path().to_path_buf())
         .loader_overrides(LoaderOverrides::without_managed_config_for_tests())
         .build()
@@ -82,6 +85,8 @@ async fn agents_overview_startup_restores_saved_grouping() -> Result<()> {
     let mut tui = crate::tui::test_support::make_test_tui()?;
     tui.pause_events();
     let endpoint = crate::resolve_remote_addr("ws://127.0.0.1:4500")?;
+    // The saved client preference should win over the resolved core field.
+    config.tui_agents_overview_grouping = codex_config::types::AgentsOverviewGrouping::Project;
     let mut run = Box::pin(run_startup_for_test(
         &mut tui,
         InitialBackendSessions::singleton(server),
@@ -139,7 +144,7 @@ async fn cli_fork_omits_implicit_model_and_effort() -> Result<()> {
     let home = tempdir()?;
     std::fs::write(
         home.path().join("config.toml"),
-        "model = \"gpt-5.5\"\nmodel_reasoning_effort = \"low\"\nfeatures.fast_mode = true\n",
+        "model = \"gpt-5.5\"\nmodel_reasoning_effort = \"low\"\nservice_tier = \"flex\"\nfeatures.fast_mode = true\n",
     )?;
     let config = ConfigBuilder::default()
         .codex_home(home.path().to_path_buf())
@@ -229,7 +234,7 @@ async fn cli_fork_omits_implicit_model_and_effort() -> Result<()> {
     assert_eq!(fork.len(), 1);
     assert_eq!(fork[0]["model"], serde_json::Value::Null);
     assert!(fork[0]["config"].get("model_reasoning_effort").is_none());
-    assert_eq!(fork[0]["serviceTier"], serde_json::Value::Null);
+    assert!(fork[0].get("serviceTier").is_none());
     assert_eq!(layered_config_read_count(&requests), 0);
     drop(run);
     proxy.abort();
@@ -286,6 +291,8 @@ async fn run_until_thread_start(
 async fn fresh_startup_uses_server_defaults_with_explicit_and_managed_precedence() -> Result<()> {
     for (choice, managed, expected_model, expected_effort, expected_provider) in [
         ("saved", false, None, None, None),
+        ("tier_reset", false, None, None, None),
+        ("disabled_fast", false, None, None, None),
         ("embedded_saved", false, None, None, None),
         ("typed_reviewer", false, None, None, None),
         ("kv_reviewer", false, None, None, None),
@@ -301,20 +308,8 @@ async fn fresh_startup_uses_server_defaults_with_explicit_and_managed_precedence
         ("cli_effort", true, None, Some("low"), None),
         ("cli_provider", false, None, None, Some("openai")),
         ("kv_provider", false, None, None, Some("openai")),
-        (
-            "profile_model",
-            false,
-            Some("profile-model"),
-            Some("high"),
-            None,
-        ),
-        (
-            "profile_effort",
-            false,
-            Some("server-model"),
-            Some("low"),
-            None,
-        ),
+        ("profile_model", false, Some("profile-model"), None, None),
+        ("profile_effort", false, None, Some("low"), None),
         ("managed", true, Some("managed-model"), Some("medium"), None),
     ]
     .into_iter()
@@ -368,6 +363,12 @@ requires_openai_auth = false
         let mut cli_kv_overrides = Vec::new();
         let mut loader_overrides = LoaderOverrides::without_managed_config_for_tests();
         match choice {
+            "tier_reset" => harness_overrides.service_tier = Some(None),
+            "disabled_fast" => cli_kv_overrides.extend([
+                ("service_tier".into(), "fast".into()),
+                ("features.fast_mode".into(), false.into()),
+                ("notice.fast_default_opt_out".into(), true.into()),
+            ]),
             "cli_model" => harness_overrides.model = Some("cli-model".to_string()),
             "kv_model" => cli_kv_overrides.extend([
                 ("model".into(), "earlier-model".into()),
@@ -426,22 +427,23 @@ requires_openai_auth = false
             ),
             _ => (remote_target(), &server_home),
         };
-        let mut launch_choices = crate::app_server_session::StartupLaunchChoices::from_launch(
-            &cli_kv_overrides,
-            &harness_overrides,
-            &loader_overrides,
-        );
         let server_owned = crate::app::startup_bootstrap::uses_server_owned_fresh_bootstrap(
             &SessionSelection::StartFresh,
             &loader_overrides,
         );
         let mut config = ConfigBuilder::default()
             .codex_home(client_home.path().to_path_buf())
-            .loader_overrides(loader_overrides)
+            .loader_overrides(loader_overrides.clone())
             .cli_overrides(cli_kv_overrides.clone())
             .harness_overrides(harness_overrides.clone())
             .build()
             .await?;
+        let mut launch_choices = crate::app_server_session::StartupLaunchChoices::from_launch(
+            &cli_kv_overrides,
+            &harness_overrides,
+            &loader_overrides,
+            &config.config_layer_stack,
+        );
         let mut server_config = config.clone();
         server_config.codex_home = server_home.path().to_path_buf().abs();
         server_config.sqlite = SqliteConfig::new_for_testing(server_home.path().abs());
@@ -501,7 +503,7 @@ requires_openai_auth = false
         }
         let started = crate::app_server_session::start_thread_with_request_handle(
             server.request_handle(),
-            &crate::local_settings::LocalSettings::from(&config),
+            &crate::test_support::client_settings(&config),
             config,
             server.thread_params_mode(),
             server.remote_cwd_override().map(Path::to_path_buf),
@@ -518,6 +520,14 @@ requires_openai_auth = false
         }
         let starts = recorded_params(&requests, "thread/start");
         assert_eq!(starts.len(), 1, "{choice}");
+        match choice {
+            "tier_reset" => {
+                assert_eq!(starts[0].get("serviceTier"), Some(&serde_json::Value::Null))
+            }
+            "disabled_fast" => assert_eq!(starts[0]["serviceTier"], "default"),
+            "saved" => assert!(starts[0].get("serviceTier").is_none()),
+            _ => {}
+        }
         let expected_reviewer = match choice {
             "kv_reviewer" | "profile_model" | "profile_effort" => Some("auto_review"),
             "typed_reviewer" => Some("user"),
@@ -723,7 +733,7 @@ async fn fresh_startup_reads_destination_and_cleared_model_uses_catalog() -> Res
         assert_ne!(selected_model, "stale-client-model");
         let started = crate::app_server_session::start_thread_with_request_handle(
             server.request_handle(),
-            &crate::local_settings::LocalSettings::from(&config),
+            &crate::test_support::client_settings(&config),
             config,
             server.thread_params_mode(),
             server.remote_cwd_override().map(Path::to_path_buf),

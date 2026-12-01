@@ -60,7 +60,7 @@ impl App {
                 ))
             });
         draft.apply_settings(
-            &crate::local_settings::LocalSettings::from(self.chat_widget.config_ref()),
+            &self.local_settings,
             cwd.as_deref()
                 .unwrap_or(&self.chat_widget.session_cwd().to_path_buf()),
         );
@@ -113,12 +113,9 @@ impl App {
         }
         self.cancel_cloud_inventory_refresh(app_server).await;
         // Keep folder consent and config loading off the session-start stack frame.
-        let Some((config, remote_cwd)) = Box::pin(self.agents_overview_session_config(
-            tui,
-            app_server,
-            cwd,
-            startup_draft.as_deref_mut(),
-        ))
+        let Some((config, local_settings, remote_cwd, choices)) = Box::pin(
+            self.agents_overview_session_config(tui, app_server, cwd, startup_draft.as_deref_mut()),
+        )
         .await
         else {
             if let Some((_, checkout)) = &managed_worktree {
@@ -152,20 +149,21 @@ impl App {
                 display_label: active.id,
             })
         });
-        let local_settings = self.local_settings.reloaded(&config);
-        if let Some(draft) = startup_draft.as_deref_mut() {
-            draft.apply_settings(&local_settings, config.cwd.as_path());
-        }
         let result = StartupDraftPump::run_with_optional_draft(
             startup_draft.as_deref_mut(),
             tui,
-            Box::pin(app_server.start_thread_with_session_start_source(
-                &local_settings,
-                &config,
+            Box::pin(app_server.start_thread_with_environment(
+                crate::session_start::SessionStartConfig {
+                    local_settings: &local_settings,
+                    config: &config,
+                },
+                Some(choices),
                 /*session_start_source*/ None,
                 remote_cwd.as_deref(),
                 selected_profile.as_ref(),
-                self.backend_preference_context.local_cwd.as_deref(),
+                crate::app_server_session::CloudThreadStart::Project(
+                    self.backend_preference_context.local_cwd.as_deref(),
+                ),
             )),
         )
         .await;
@@ -231,7 +229,7 @@ impl App {
             tui,
             app_server,
             thread_id,
-            Some((config, started)),
+            Some(((config, local_settings), started)),
             startup_draft,
         ))
         .await?;
@@ -273,7 +271,7 @@ impl App {
             );
             return;
         }
-        let Some((config, _)) = self
+        let Some((config, ..)) = self
             .agents_overview_session_config(
                 tui,
                 app_server,

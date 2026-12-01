@@ -302,7 +302,7 @@ impl App {
             )
             .await
         };
-        let Some((config, local_settings)) =
+        let Some((config, local_settings, choices)) =
             loaded.map_err(|error| format!("Failed to read new session defaults: {error}"))?
         else {
             return Ok(());
@@ -319,8 +319,11 @@ impl App {
         };
         let start = destination
             .start_thread_with_environment(
-                &local_settings,
-                &config,
+                crate::session_start::SessionStartConfig {
+                    local_settings: &local_settings,
+                    config: &config,
+                },
+                Some(choices),
                 /*session_start_source*/ None,
                 /*remote_cwd_override*/ None,
                 /*selected_profile*/ None,
@@ -514,26 +517,22 @@ impl App {
         self.detach_current_thread_for_navigation(outgoing_session, Some(thread_id))
             .await;
         let destination = backends.session_at_mut(destination_slot);
-        self.store_active_thread_receiver().await;
+        self.save_active_thread_state().await;
         self.clear_active_thread().await;
         self.agents_overview.search_matches.clear();
         self.agents_overview.pending_usage = None;
         self.reset_agents_overview_usage_for_backend_switch();
         self.agents_overview.usage_disabled = false;
-        self.app_event_tx = AppEventSender::new(self.app_event_tx.app_event_tx.clone());
+        self.app_event_tx = self
+            .app_event_tx
+            .new_scope(self.app_event_tx.app_event_tx.clone());
         self.app_server_backend_id = Some(destination.backend_id());
         self.app_server_target = target;
         self.refresh_transcript_document_links();
         self.reconnect = Default::default();
         if let Ok(mut state) = self.agents_overview.view_state.lock() {
             state.connection_notice = None;
-            state.has_more = self
-                .agents_overview
-                .has_more_for(&self.backend_registry, destination.backend_id());
-            state.refresh_failed = self
-                .agents_overview
-                .refresh_failed_backends
-                .contains(&destination.backend_id());
+            state.has_more = self.agents_overview.has_more(&self.backend_registry);
             state.restart_history_search();
         }
         self.rate_limit_hard_stop_generation = self.rate_limit_hard_stop_generation.wrapping_add(1);
@@ -542,7 +541,7 @@ impl App {
         self.file_search.on_user_query(String::new());
         self.bind_backend_workspace(destination, cwd);
         self.model_catalog = Arc::new(
-            ModelCatalog::new(bootstrap.available_models)
+            ModelCatalog::new(bootstrap.available_models, bootstrap.catalog_provider)
                 .for_backend(destination.backend_id(), &mut self.provider_writes)
                 .with_collaboration_modes(bootstrap.collaboration_modes),
         );
@@ -666,7 +665,7 @@ impl App {
                     tui,
                     destination,
                     prepared,
-                    /*switched_backend*/ true,
+                    super::session_lifecycle::ResumeOrigin::BackendSwitch,
                 )
                 .await?;
             tui.frame_requester().schedule_frame();

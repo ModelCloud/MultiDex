@@ -11,6 +11,7 @@ use super::*;
 use crate::bottom_pane::selection_style;
 use crate::resume_picker::format_relative_time;
 use crate::status::format_directory_display;
+use std::ops::Range;
 
 fn columns(area: Rect, widths: Option<(u16, u16)>) -> (Rect, Rect, Rect) {
     let gutter = area.width.min(/*other*/ 4);
@@ -35,7 +36,56 @@ fn columns(area: Rect, widths: Option<(u16, u16)>) -> (Rect, Rect, Rect) {
     (title, status, updated)
 }
 
+pub(super) struct TaskListLayout {
+    area: Rect,
+    padding: u16,
+    heading: &'static str,
+    indices: Vec<usize>,
+    entries: Vec<TaskListRow>,
+    selected: usize,
+    page: Range<usize>,
+}
+
 impl AgentsOverviewView {
+    pub(super) fn layout_task_viewport(&self, area: Rect) -> TaskListLayout {
+        let area = Rect {
+            width: area.width.saturating_sub(/*rhs*/ 1),
+            ..area
+        };
+        let indices = self.selectable_indices();
+        let mut state = self.state();
+        let padding = u16::from(area.height >= 3);
+        state.list_width = area.width;
+        let top_padding = padding;
+        let heading = "Tasks";
+        let viewport = row(area, top_padding, area.height - top_padding - padding);
+        state.scroll_area = viewport;
+        let entries = self.center_rows(&indices, &state);
+        let limit = entries.len().saturating_sub(usize::from(viewport.height));
+        state.scroll_limit = limit;
+        // At two or three lines high, the wheel pages by whole items. Each
+        // heading, task or notice can start a page, with its details below.
+        state.short_page_starts.clear();
+        if (2..=3).contains(&viewport.height) && state.list_width < STATUS_COLUMNS_MIN_WIDTH {
+            state
+                .short_page_starts
+                .extend((0..limit).filter(|&i| {
+                    !matches!(entries[i], TaskListRow::Context(_) | TaskListRow::Gap)
+                }));
+            state.short_page_starts.push(limit);
+        }
+        let (selected, page) = visible_page(&entries, self.selected, &mut state);
+        TaskListLayout {
+            area,
+            padding,
+            heading,
+            indices,
+            entries,
+            selected,
+            page,
+        }
+    }
+
     pub(super) fn render_center_rows(
         &self,
         area: Rect,
@@ -43,20 +93,22 @@ impl AgentsOverviewView {
         progress_in_footer: bool,
     ) {
         let row_width = area.width;
-        let area = Rect {
-            width: row_width.saturating_sub(/*rhs*/ 1),
-            ..area
-        };
-        let indices = self.selectable_indices();
+        let TaskListLayout {
+            area,
+            padding,
+            heading,
+            indices,
+            entries,
+            selected,
+            page,
+        } = self.layout_task_viewport(area);
         let mut state = self.state();
-        let padding = u16::from(area.height >= 3);
-        let viewport = row(area, padding, area.height - padding * 2);
-        state.list_width = viewport.width;
-        state.page_height = usize::from(viewport.height);
+        let viewport = state.scroll_area;
         if area.is_empty() {
             return;
         }
-        if indices.is_empty() {
+        state.selection_offscreen = !entries.is_empty() && !page.contains(&selected);
+        if entries.is_empty() {
             line(
                 if state.connection_notice.is_some() {
                     "Reconnecting…"
@@ -96,32 +148,36 @@ impl AgentsOverviewView {
             };
             (label, dot)
         };
-        let entries = self.center_rows(&indices, &state);
         let reference = chrono::Utc::now();
-        let age = |task: &AgentsOverviewRow| {
+        let sort = if state.searching {
+            state.search_sort
+        } else {
+            HistorySort::Updated
+        };
+        let age = |timestamp| {
             format_relative_time(
                 reference,
-                chrono::DateTime::from_timestamp(task.thread.updated_at, /*nsecs*/ 0),
+                chrono::DateTime::from_timestamp(timestamp, /*nsecs*/ 0),
             )
         };
+        let task_age = |task: &AgentsOverviewRow| age(sort.timestamp(&task.thread));
         let widths = (state.list_width >= STATUS_COLUMNS_MIN_WIDTH).then(|| {
             let mut status_width = "Status".width();
-            let mut updated_width = "Updated".width();
+            let mut updated_width = sort.label().width();
             for task in indices.iter().filter_map(|&index| self.rows.get(index)) {
                 status_width = status_width.max(status_for(task).0.width());
-                updated_width = updated_width.max(age(task).width());
+                updated_width = updated_width.max(task_age(task).width());
             }
             (status_width.min(11) as u16, updated_width.min(9) as u16)
         });
         if padding > 0 && self.dock_focused.is_none() {
             let (title, status, updated) = columns(row(area, /*offset*/ 0, /*height*/ 1), widths);
-            line("Tasks".dim(), title, buf);
+            line(heading.dim(), title, buf);
             line("Status".dim(), status, buf);
-            Line::from("Updated".dim())
+            Line::from(sort.label().dim())
                 .right_aligned()
                 .render(updated, buf);
         }
-        let (_, page) = visible_page(&entries, self.selected, &mut state);
         let has_previous = page.start > 0;
         let has_next = page.end < entries.len();
         for (offset, entry) in entries[page].iter().enumerate() {
@@ -208,7 +264,8 @@ impl AgentsOverviewView {
                 let count = indices
                     .iter()
                     .filter(|&&candidate| {
-                        candidate != usize::MAX && self.same_group(state.grouping, candidate, index)
+                        candidate < self.rows.len()
+                            && self.same_group(state.grouping, candidate, index)
                     })
                     .count();
                 let total = (0..self.rows.len())
@@ -308,7 +365,7 @@ impl AgentsOverviewView {
             line(task_title, title, buf);
             line(Line::from(status).style(style), status_area, buf);
             if !updated.is_empty() {
-                Line::from(age(task))
+                Line::from(task_age(task))
                     .style(if index == self.selected {
                         style
                     } else {

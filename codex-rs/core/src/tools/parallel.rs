@@ -534,7 +534,7 @@ impl ToolCallRuntime {
                 if call.tool_name.is_default_namespace()
                     && call.tool_name.name == "exec_command" =>
             {
-                format!("Wall time: {secs:.1} seconds\naborted by user")
+                AbortedToolOutput::exec_command(secs).message
             }
             ToolAbort::User(secs) => format!("aborted by user after {secs:.1}s"),
         };
@@ -1010,10 +1010,7 @@ mod tests {
             })
         }
 
-        fn handle<'a>(&'a self, _invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-        where
-            ToolInvocation: 'a,
-        {
+        fn handle(&self, _invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
             self.calls.fetch_add(1, Ordering::Relaxed);
             Box::pin(async {
                 Ok(

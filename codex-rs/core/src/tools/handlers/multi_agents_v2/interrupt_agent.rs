@@ -3,7 +3,6 @@ use super::*;
 use crate::agent::api::AgentTarget;
 use crate::tools::handlers::multi_agents_spec::create_interrupt_agent_tool_v2;
 use codex_otel::SubagentStopAction;
-use codex_protocol::protocol::MultiAgentVersion;
 use codex_tools::ToolSpec;
 
 pub(crate) struct Handler;
@@ -17,10 +16,7 @@ impl ToolExecutor<ToolInvocation> for Handler {
         create_interrupt_agent_tool_v2()
     }
 
-    fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         Box::pin(async move {
             let mut analytics =
                 ToolCallAnalytics::new(&invocation, CollabAgentTool::InterruptAgent);
@@ -52,7 +48,7 @@ async fn handle_interrupt_agent(
         .interrupt(
             session.thread_id,
             AgentTarget::Id(agent_id),
-            MultiAgentVersion::V2,
+            turn.multi_agent_version,
         )
         .await
         .map_err(|err| collab_v2_agent_error(agent_id, err))?;
@@ -114,7 +110,7 @@ impl ToolOutput for InterruptAgentResult {
         tool_output_response_item(call_id, payload, self, Some(true), "interrupt_agent")
     }
 
-    fn code_mode_result(&self, _payload: &ToolPayload) -> JsonValue {
+    fn code_mode_result(&self, _payload: &ToolPayload) -> CodeModeToolResult {
         tool_output_code_mode_result(self, "interrupt_agent")
     }
 }

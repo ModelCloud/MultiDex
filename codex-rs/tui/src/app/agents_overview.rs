@@ -29,6 +29,7 @@ use crate::backend_id::BackendId;
 use crate::bottom_pane::BottomPaneView;
 use crate::chatwidget::ReadOnlyThread;
 use crate::chatwidget::ThreadInputStateRestoreMode;
+use crate::local_settings::LocalSettings;
 use crate::session_start::is_archived_session_error;
 use crate::startup_draft::StartupDraftPump;
 use codex_app_server_protocol::SessionSource;
@@ -116,16 +117,10 @@ impl AgentsOverviewState {
             .unwrap_or_default()
     }
 
-    pub(super) fn has_more_for(
-        &self,
-        registry: &super::backend_registry::BackendRegistry,
-        owner: BackendId,
-    ) -> bool {
-        registry.request_handle(owner).is_some()
-            && self
-                .discovery
-                .get(&owner)
-                .is_some_and(AgentsOverviewDiscovery::has_more)
+    pub(super) fn has_more(&self, registry: &super::backend_registry::BackendRegistry) -> bool {
+        self.discovery.iter().any(|(owner, discovery)| {
+            registry.request_handle(*owner).is_some() && discovery.has_more()
+        })
     }
 }
 
@@ -161,6 +156,7 @@ impl App {
     pub(super) fn open_agents_overview(&mut self, app_server: &AppServerSession) {
         let dock = self.local_settings.workspace_enabled(&self.config);
         let overview = &mut self.agents_overview;
+        overview.refresh_workspace_groups();
         let threads = overview.threads.values().flatten().cloned().collect();
         let selected_thread_id = overview.selection_after_removal.take().or_else(|| {
             let index = overview.workspace.selected_index()?;
@@ -183,14 +179,17 @@ impl App {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             state.finish_loading();
-            state.connection_notice = Some(if self.reconnect.failed {
-                "Reconnect failed — agent list is stale; relaunch to retry"
-            } else {
-                "Reconnecting — agent list is stale"
-            });
+            state.connection_notice = Some(self.offline_overview_notice());
         }
-        if app_server.thread_params_mode() == crate::app_server_session::ThreadParamsMode::Cloud {
-            let owner = app_server.backend_id();
+        let connected: Vec<_> = self
+            .backend_registry
+            .connected_backends()
+            .filter(|owner| *owner != app_server.backend_id())
+            .collect();
+        self.agents_overview
+            .refresh_recent_backends
+            .extend(connected.iter().copied());
+        if let Some(owner) = self.backend_registry.connected_cloud_owner() {
             if self.agents_overview.cloud_refresh_pending(owner) {
                 self.cancel_agents_overview_refresh(owner);
             }
@@ -201,11 +200,16 @@ impl App {
             self.agents_overview.refresh_recent_backends.insert(owner);
         }
         self.refresh_agents_overview_threads(app_server);
+        for owner in connected {
+            if let Some(handle) = self.backend_registry.request_handle(owner) {
+                self.start_agents_overview_refresh_for_backend(owner, handle);
+            }
+        }
     }
 
     pub(super) fn apply_agents_overview_thread_refresh(
         &mut self,
-        app_server: &AppServerSession,
+        _app_server: &AppServerSession,
         request_id: Uuid,
         result: Result<AgentsOverviewThreadRefresh, String>,
     ) {
@@ -242,10 +246,7 @@ impl App {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             state.finish_loading();
-            state.refresh_failed = self
-                .agents_overview
-                .refresh_failed_backends
-                .contains(&app_server.backend_id());
+            state.refresh_failed = !self.agents_overview.refresh_failed_backends.is_empty();
         }
         match result {
             Ok(mut refresh) => {
@@ -292,14 +293,6 @@ impl App {
                     self.agents_overview
                         .discovery
                         .insert(refresh_backend_id, discovery);
-                    let has_more = self
-                        .agents_overview
-                        .has_more_for(&self.backend_registry, app_server.backend_id());
-                    self.agents_overview
-                        .view_state
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .has_more = has_more;
                 }
                 for (thread_id, thread) in refresh.threads {
                     if self.agents_overview.removed_threads.contains(&thread_id) {
@@ -354,6 +347,11 @@ impl App {
                 }
             }
             Err(error) => {
+                // Keep a failed initial seed available for Show more to retry from the start.
+                self.agents_overview
+                    .discovery
+                    .entry(refresh_backend_id)
+                    .or_default();
                 tracing::warn!(%error, "failed to refresh agents overview");
             }
         }
@@ -385,10 +383,14 @@ impl App {
             }
         }
         let overview = &mut self.agents_overview;
+        overview
+            .view_state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .has_more = overview.has_more(&self.backend_registry);
         if refill_succeeded {
             for (&owner, discovery) in &overview.discovery {
-                if owner == app_server.backend_id()
-                    && discovery.has_more()
+                if discovery.has_more()
                     && (overview.refill_count(owner) > 0
                         || overview.show_more_backends.contains(&owner))
                     && !overview.pending_refresh_backends.contains(&owner)
@@ -402,7 +404,7 @@ impl App {
     }
 
     pub(super) fn drain_agents_overview_refresh_queue(&mut self) {
-        if self.agents_overview.active_refresh.is_some() || self.reconnect.offline {
+        if self.agents_overview.active_refresh.is_some() {
             return;
         }
         let visible = self.overview_selected_index().is_some();
@@ -412,8 +414,10 @@ impl App {
             .iter()
             .copied()
             .filter(|&backend_id| {
-                self.app_server_backend_id
-                    .is_none_or(|owner| owner == backend_id)
+                (!self.reconnect.offline
+                    || self
+                        .app_server_backend_id
+                        .is_some_and(|owner| owner != backend_id))
                     && (visible || !self.agents_overview.initialized.contains(&backend_id))
             })
             .find_map(|backend_id| {
@@ -438,9 +442,7 @@ impl App {
             .view_state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .has_more = self
-            .app_server_backend_id
-            .is_some_and(|owner| overview.has_more_for(&self.backend_registry, owner));
+            .has_more = overview.has_more(&self.backend_registry);
     }
 
     pub(super) fn cancel_agents_overview_refresh(
@@ -493,15 +495,8 @@ impl App {
                 .view_state
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            state.has_more = self.app_server_backend_id.is_some_and(|owner| {
-                self.agents_overview
-                    .has_more_for(&self.backend_registry, owner)
-            });
-            state.refresh_failed = self.app_server_backend_id.is_some_and(|owner| {
-                self.agents_overview
-                    .refresh_failed_backends
-                    .contains(&owner)
-            });
+            state.has_more = self.agents_overview.has_more(&self.backend_registry);
+            state.refresh_failed = !self.agents_overview.refresh_failed_backends.is_empty();
         }
         self.repaint_agents_overview();
         canceled
@@ -783,7 +778,7 @@ impl App {
         tui: &mut tui::Tui,
         app_server: &mut AppServerSession,
         root_thread_id: ThreadId,
-        started: Option<(Config, crate::app_server_session::AppServerStartedThread)>,
+        started: Option<((Config, LocalSettings), AppServerStartedThread)>,
         mut startup_draft: Option<&mut StartupDraftPump>,
     ) -> color_eyre::Result<AppRunControl> {
         if self.windows_sandbox_blocks_thread_switch() {
@@ -896,9 +891,10 @@ impl App {
                 target_thread.status,
                 codex_app_server_protocol::ThreadStatus::NotLoaded
             );
+            let (prepared, started) = started.unzip();
             let preserve_explicit_permissions = unloaded || started.is_some();
-            let (mut resume_config, mut local_settings) = if let Some((config, _)) = &started {
-                (config.clone(), self.local_settings.reloaded(config))
+            let (mut resume_config, mut local_settings) = if let Some(settings) = prepared {
+                settings
             } else if unloaded {
                 let target_session = SessionTarget {
                     backend_id: app_server.backend_id(),
@@ -999,7 +995,7 @@ impl App {
                         );
                         return Ok(AppRunControl::Continue);
                     }
-                    self.resume_model_settings()
+                    self.resume_model_settings(&resume_config)
                 }
                 codex_app_server_protocol::ThreadStatus::Idle
                 | codex_app_server_protocol::ThreadStatus::Active { .. }
@@ -1016,7 +1012,7 @@ impl App {
             } else {
                 ThreadAttachPresentation::SessionLineage
             };
-            let (resumed, read_only) = if let Some((_, started)) = started {
+            let (resumed, read_only) = if let Some(started) = started {
                 (started, None)
             } else if let Some(blank) = self
                 .live_blank_session(tui, app_server, root_thread_id, &target_thread)
@@ -1347,7 +1343,12 @@ impl App {
         app_server: &mut AppServerSession,
         cwd: Option<PathBuf>,
         mut startup_draft: Option<&mut StartupDraftPump>,
-    ) -> Option<(Config, Option<PathBuf>)> {
+    ) -> Option<(
+        Config,
+        LocalSettings,
+        Option<PathBuf>,
+        crate::app_server_session::StartupLaunchChoices,
+    )> {
         if self
             .chat_widget
             .thread_id()
@@ -1380,7 +1381,7 @@ impl App {
             }
         };
         let trust_cwd = config.cwd.to_path_buf();
-        if self
+        let refreshed = self
             .confirm_directory_trust(
                 tui,
                 app_server,
@@ -1390,10 +1391,7 @@ impl App {
                 startup_draft.as_deref_mut(),
             )
             .await
-            .is_err()
-        {
-            return None;
-        }
+            .ok()?;
         if let Some(profile) = self.runtime_permission_profile_override.as_ref()
             && profile.turn_override == RuntimePermissionProfileTurnOverride::LegacySandbox
             && profile
@@ -1427,14 +1425,22 @@ impl App {
                 .unwrap_or(Path::new(".")),
         }
         .to_path_buf();
+        let local_settings = match refreshed {
+            Some(settings) => settings,
+            None => match self.local_settings.reloaded(&config.config_layer_stack) {
+                Ok(settings) => settings,
+                Err(error) => {
+                    self.add_agents_overview_error(format!(
+                        "Failed to load project settings: {error}"
+                    ));
+                    return None;
+                }
+            },
+        };
         if let Some(draft) = startup_draft.as_deref_mut() {
-            draft.apply_settings(
-                &crate::local_settings::LocalSettings::from(&config),
-                config.cwd.as_path(),
-            );
+            draft.apply_settings(&local_settings, config.cwd.as_path());
         }
-        let mut server_model_cleared = false;
-        match StartupDraftPump::run_with_optional_draft(
+        let defaults = match StartupDraftPump::run_with_optional_draft(
             startup_draft,
             tui,
             crate::config_update::read_effective_config_if_supported(
@@ -1452,44 +1458,16 @@ impl App {
                     &self.environment_manager,
                     &defaults,
                 );
-                let defaults = defaults.config;
-                server_model_cleared = defaults.model.is_none();
-                let use_server_provider = matches!(
-                    app_server.thread_params_mode(),
-                    crate::app_server_session::ThreadParamsMode::Embedded
-                ) && self.harness_overrides.model.is_none()
-                    && !super::new_session::has_launch_setting(
-                        &config,
-                        &self.cli_kv_overrides,
-                        "model",
-                    )
-                    && self.harness_overrides.model_provider.is_none()
-                    && !super::new_session::has_launch_setting(
-                        &config,
-                        &self.cli_kv_overrides,
-                        "model_provider",
-                    );
-                super::new_session::overlay_new_session_defaults(
-                    &mut config,
-                    &defaults,
-                    &self.cli_kv_overrides,
-                    &self.harness_overrides,
-                );
-                // Embedded thread/start sends a provider ID alongside the selected model.
-                if use_server_provider {
-                    config.model_provider_id = defaults
-                        .model_provider
-                        .unwrap_or_else(|| "openai".to_string());
-                }
+                Some(defaults.config)
             }
-            Ok(None) => {}
+            Ok(None) => None,
             Err(error) => {
                 self.add_agents_overview_error(format!(
                     "Failed to load new session settings: {error}"
                 ));
                 return None;
             }
-        }
+        };
         // New sessions inherit explicit choices, not permissions restored from another task.
         if let Err(error) = self
             .apply_runtime_policy_overrides(&mut config, RuntimePolicyOverrideScope::ExplicitOnly)
@@ -1497,28 +1475,8 @@ impl App {
             self.add_agents_overview_error(format!("{error:#}"));
             return None;
         }
-        apply_managed_new_thread_defaults(
-            &mut config,
-            app_server.managed_new_thread_defaults(),
-            &self.cli_kv_overrides,
-            &self.harness_overrides,
-        );
-        if server_model_cleared
-            && config.model.is_none()
-            && (config.features.enabled(Feature::FastMode)
-                || config.features.enabled(Feature::UltrafastMode))
-        {
-            // Bootstrap's fallback model may be seeded from the client. Resolve tiers
-            // against the server catalog when config/read cleared the model.
-            config.model = self
-                .model_catalog
-                .models
-                .iter()
-                .find(|model| model.is_default)
-                .or_else(|| self.model_catalog.models.first())
-                .map(|model| model.model.clone());
-        }
-        Some((config, remote_cwd))
+        let choices = self.new_session_execution(&mut config, app_server, defaults.as_ref());
+        Some((config, local_settings, remote_cwd, choices))
     }
 
     pub(super) async fn stop_agents_overview_thread(

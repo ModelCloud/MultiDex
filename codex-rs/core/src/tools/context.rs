@@ -7,6 +7,7 @@ use crate::tools::executed_tool_calls::PendingResultBody;
 use crate::turn_diff_tracker::TurnDiffTracker;
 use crate::unified_exec::output::CapturedStream;
 use crate::unified_exec::resolve_max_tokens;
+use codex_code_mode::CodeModeToolResult;
 use codex_extension_api::ToolCallOutcome;
 use codex_protocol::ResponseItemId;
 use codex_protocol::mcp::CallToolResult;
@@ -129,6 +130,10 @@ pub struct ToolInvocation {
     pub(crate) environments: ToolEnvironments,
 }
 
+impl codex_tools::ToolInput for ToolInvocation {
+    type Call<'a> = Self;
+}
+
 /// Identity of the model call that started a tool invocation, retained across code-mode waits.
 #[derive(Clone)]
 pub(crate) struct ToolCallOrigin {
@@ -215,8 +220,12 @@ impl ToolOutput for McpToolOutput {
         }
     }
 
-    fn code_mode_result(&self, payload: &ToolPayload) -> JsonValue {
+    fn code_mode_result(&self, payload: &ToolPayload) -> CodeModeToolResult {
         self.result.code_mode_result(payload)
+    }
+
+    fn mcp_result(&self) -> Option<&CallToolResult> {
+        Some(&self.result)
     }
 
     fn tool_result_metadata(&self) -> ToolResultMetadata {
@@ -402,13 +411,21 @@ impl ToolOutput for ApplyPatchToolOutput {
         Some(JsonValue::String(self.text.clone()))
     }
 
-    fn code_mode_result(&self, _payload: &ToolPayload) -> JsonValue {
-        JsonValue::Object(serde_json::Map::new())
+    fn code_mode_result(&self, _payload: &ToolPayload) -> CodeModeToolResult {
+        CodeModeToolResult::from(JsonValue::Object(serde_json::Map::new()))
     }
 }
 
 pub struct AbortedToolOutput {
     pub message: String,
+}
+
+impl AbortedToolOutput {
+    pub(crate) fn exec_command(secs: f32) -> Self {
+        Self {
+            message: format!("Wall time: {secs:.1} seconds\naborted by user"),
+        }
+    }
 }
 
 impl ToolOutput for AbortedToolOutput {
@@ -514,7 +531,7 @@ impl ToolOutput for ExecCommandToolOutput {
         ))
     }
 
-    fn code_mode_result(&self, _payload: &ToolPayload) -> JsonValue {
+    fn code_mode_result(&self, _payload: &ToolPayload) -> CodeModeToolResult {
         #[derive(Serialize)]
         struct UnifiedExecCodeModeResult {
             #[serde(skip_serializing_if = "Option::is_none")]
@@ -541,9 +558,10 @@ impl ToolOutput for ExecCommandToolOutput {
             },
         };
 
-        serde_json::to_value(result).unwrap_or_else(|err| {
+        let value = serde_json::to_value(result).unwrap_or_else(|err| {
             JsonValue::String(format!("failed to serialize exec result: {err}"))
-        })
+        });
+        CodeModeToolResult::from(value)
     }
 }
 
