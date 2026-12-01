@@ -4952,10 +4952,7 @@ mod tests {
         );
 
         assert_eq!(params.thread_id, thread_id.to_string());
-        assert_eq!(
-            params.service_tier,
-            Some(Some(default_tier.to_string()))
-        );
+        assert_eq!(params.service_tier, Some(Some(default_tier.to_string())));
     }
 
     #[tokio::test]
