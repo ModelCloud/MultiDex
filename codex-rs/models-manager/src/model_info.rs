@@ -321,7 +321,10 @@ fn multidex_dsv41_flash_model_info() -> ModelInfo {
         MULTIDEX_DSV41_FLASH,
         "DeepSeek v4.1 Flash (Local)",
         "DeepSeek v4.1 Flash 1017 served by the local endpoint.",
-        /*default_reasoning_level*/ ReasoningEffort::High,
+        // The on-box endpoint is the cheapest, lowest-latency arm, so a
+        // lighter default keeps interactive turns snappy. Hosted providers
+        // keep High; a session's explicit effort always wins over this.
+        /*default_reasoning_level*/ ReasoningEffort::Low,
         /*supports_reasoning_summary_parameter*/ false,
         /*default_reasoning_summary*/ ReasoningSummary::None,
         /*priority*/ 0,
