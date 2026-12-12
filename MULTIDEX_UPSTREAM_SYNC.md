@@ -38,3 +38,20 @@ After merging upstream, inspect these paths first:
 Use upstream conflict hunks for unrelated features. Compile the CLI, app
 server, core, and TUI, then run the focused MultiDex model, provider switch,
 stream interruption, and compaction tests before publishing a sync.
+
+## Sync 2026-12-12 (upstream GPT-6.3 catalog)
+
+- Workspace version is now `0.177.0`, the client version the upstream catalog
+  advertises for `gpt-6.3-astra`. Bundled `models.json` comes from upstream and
+  includes 6.3 alongside the 6.2/6.1 families.
+- MultiDex's own TUI prompt-suggestion feature (never upstream:
+  `tui/src/prompt_suggestions.rs`, `app/prompt_suggestions.rs`,
+  `chatwidget/prompt_suggestions.rs`, composer suggestion rows) was dropped in
+  this sync because upstream restructured the composer and submission flow.
+  Re-port it separately if the feature is wanted; it is not part of this sync.
+- MultiDex still adds `MULTIDEX_SKIP_RESUME_GOAL_PROMPT` and the provider/variant
+  model picker (`chatwidget/model_popups.rs`) on top of upstream.
+- Capacity rejections (`server_is_overloaded`) stay unbounded in MultiDex:
+  they retry at a fixed delay without consuming `stream_max_retries`, and
+  upstream's `websocket_overload_retries_only_while_it_has_retry_after` test was
+  dropped accordingly. MultiDex keeps `websocket_overload_retries_until_recovery`.

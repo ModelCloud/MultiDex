@@ -208,6 +208,11 @@ impl UnifiedExecProcess {
         }
     }
 
+    pub(super) async fn wait_for_exit(&self) {
+        let mut state = self.state_rx.clone();
+        let _ = state.wait_for(|state| state.has_exited).await;
+    }
+
     pub(super) fn exit_code(&self) -> Option<i32> {
         if self.timed_out() {
             return Some(124);
@@ -243,6 +248,32 @@ impl UnifiedExecProcess {
         self.output.cancellation_token.cancel();
         if let Some(output_task) = &self.output_task {
             output_task.abort();
+        }
+    }
+
+    pub(super) async fn terminate_gracefully(self: &Arc<Self>) {
+        match &self.process_handle {
+            ProcessHandle::Local(handle) => {
+                handle.terminate_gracefully().await;
+                self.complete_termination(Ok(()));
+            }
+            ProcessHandle::ExecServer(handle) => {
+                // Keep the process alive until the executor replies. Ending collection early
+                // can make a one-shot command time out and kill the group during cleanup.
+                let process = Arc::clone(self);
+                let handle = Arc::clone(handle);
+                tokio::spawn(async move {
+                    let result = handle.terminate_gracefully().await;
+                    process.complete_termination(result.map_err(|err| err.to_string()));
+                });
+            }
+        }
+    }
+
+    pub(super) async fn wait_for_graceful_termination(&self) {
+        // Exec-server waits before publishing the exit.
+        if let ProcessHandle::Local(handle) = &self.process_handle {
+            handle.wait_for_graceful_termination().await;
         }
     }
 
@@ -284,11 +315,20 @@ impl UnifiedExecProcess {
                     .map_err(|err| UnifiedExecError::process_failed(err.to_string()))?;
             }
         }
-        // Termination confirms exit without reporting a new exit code. Keep any
-        // status the output collector published while the request was in flight.
-        self.state_tx.send_modify(|state| state.has_exited = true);
-        self.finish_termination();
+        self.complete_termination(Ok(()));
         Ok(())
+    }
+
+    fn complete_termination(&self, result: Result<(), String>) {
+        // Keep any exit code the collector received while termination was in flight.
+        self.state_tx.send_modify(|state| {
+            state.has_exited = true;
+            state.cleanup_complete = true;
+            if let Err(message) = result {
+                state.failure_message.get_or_insert(message);
+            }
+        });
+        self.finish_termination();
     }
 
     pub(super) async fn interrupt(&self) -> Result<(), UnifiedExecError> {
@@ -353,6 +393,10 @@ impl UnifiedExecProcess {
         }
 
         let exit_code = self.exit_code().unwrap_or(-1);
+        // The heuristic only considers failed commands. Explicit executor denials still win.
+        if exit_code == 0 && !executor_reported_denial {
+            return Ok(());
+        }
         let exec_output = ExecToolCallOutput {
             exit_code,
             stderr: StreamOutput::new(text.to_string()),
@@ -452,23 +496,9 @@ impl UnifiedExecProcess {
             managed.interaction_lock(),
         ));
 
-        let mut state_rx = managed.state_rx.clone();
-        if tokio::time::timeout(EARLY_EXIT_GRACE_PERIOD, async {
-            loop {
-                let has_exited = {
-                    let state = state_rx.borrow();
-                    state.has_exited || state.failure_message.is_some()
-                };
-                if has_exited {
-                    break;
-                }
-                if state_rx.changed().await.is_err() {
-                    break;
-                }
-            }
-        })
-        .await
-        .is_ok()
+        if tokio::time::timeout(EARLY_EXIT_GRACE_PERIOD, managed.wait_for_exit())
+            .await
+            .is_ok()
         {
             managed.check_for_sandbox_denial().await?;
         }
@@ -699,6 +729,9 @@ impl UnifiedExecProcess {
 
 impl Drop for UnifiedExecProcess {
     fn drop(&mut self) {
+        if self.state_rx.borrow().cleanup_complete {
+            return;
+        }
         match self.startup_handoff.get() {
             Some(StartupHandoff::Abandoned) => {}
             None if !self.exit_reported() => self.abandon_start(),

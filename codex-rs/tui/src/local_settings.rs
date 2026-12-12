@@ -31,6 +31,12 @@ pub(crate) struct LocalSettings {
 }
 
 impl LocalSettings {
+    pub(crate) fn conversation_width(&self, available_width: u16) -> u16 {
+        self.tui
+            .max_conversation_width
+            .map_or(available_width, |max_width| available_width.min(max_width))
+    }
+
     pub(crate) fn workspace_enabled(&self, config: &Config) -> bool {
         self.transcript_mode.is_owned()
             && config
@@ -110,6 +116,15 @@ impl LocalSettings {
                     .and_then(|value| value.clone().try_into().ok())
             })
             .unwrap_or_default();
+        self.tui.default_cloud_environments = layers
+            .effective_user_config()
+            .and_then(|config| {
+                config
+                    .get("tui")
+                    .and_then(|tui| tui.get("default_cloud_environments"))
+                    .and_then(|value| value.clone().try_into().ok())
+            })
+            .unwrap_or_default();
         if screen_reader_default == crate::motion::MotionMode::Reduced {
             // Consult the current layers so preferences edited after startup still win.
             self.tui.animations &= layers
@@ -156,7 +171,10 @@ impl LocalSettings {
 
     /// Refresh editable preferences without changing this launch's terminal ownership.
     pub(crate) fn reloaded(&self, layers: &ConfigLayerStack) -> std::io::Result<Self> {
-        let mut settings = Self::from_layers(&self.codex_home, layers)?;
+        Ok(self.preserve_live_settings(Self::from_layers(&self.codex_home, layers)?))
+    }
+
+    pub(crate) fn preserve_live_settings(&self, mut settings: Self) -> Self {
         settings.transcript_mode = self.transcript_mode;
         settings.tui.alternate_screen = self.tui.alternate_screen;
         // Generic reloads do not update these values in the live UI. The config panel updates
@@ -166,7 +184,7 @@ impl LocalSettings {
         settings.tui.effects.starfield = self.tui.effects.starfield;
         settings.tui.disable_paste_burst = self.tui.disable_paste_burst;
         settings.tui.show_tooltips = self.tui.show_tooltips;
-        Ok(settings)
+        settings
     }
 
     /// Copy on release unless the default copy shortcut reaches the application.

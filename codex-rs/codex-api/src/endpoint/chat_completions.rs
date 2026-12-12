@@ -419,6 +419,7 @@ impl ChatState {
         }
         events.push(ResponseEvent::Completed {
             response_id: self.id,
+            engine_timing: None,
             token_usage: self.usage,
             usage_metadata: None,
             reasoning_removals: None,

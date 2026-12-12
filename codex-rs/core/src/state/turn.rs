@@ -1,6 +1,7 @@
 //! Turn-scoped state, input waiters, and active turn metadata.
 
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::Mutex as SyncMutex;
 use std::sync::PoisonError;
@@ -12,9 +13,8 @@ use tokio_util::task::AbortOnDropHandle;
 use tokio_util::task::task_tracker::TaskTrackerToken;
 
 use codex_diagnostics::GaugeGuard;
+use codex_protocol::ResponseItemId;
 use codex_protocol::dynamic_tools::DynamicToolCallResult;
-use codex_protocol::request_permissions::RequestPermissionProfile;
-use codex_protocol::request_permissions::RequestPermissionsResponse;
 use codex_rmcp_client::ElicitationResponse;
 use rmcp::model::RequestId;
 use tokio::sync::oneshot;
@@ -22,13 +22,12 @@ use tokio::sync::oneshot;
 use super::TurnTokenUsage;
 use crate::agent::types::AgentExecutionGuard;
 use crate::elicitation::PauseGuard;
-use crate::session::PendingUserInput;
 use crate::session::SamplingInterrupt;
 use crate::session::TurnInputQueue;
 use crate::session::command_approval::CommandApproval;
+use crate::session::prompts::Prompts;
 use crate::session::step_context::StepContext;
 use crate::session::turn_context::TurnContext;
-use crate::session::turn_context::TurnEnvironment;
 use crate::tasks::AnySessionTask;
 use codex_protocol::protocol::Event;
 use codex_protocol::protocol::EventMsg;
@@ -41,11 +40,16 @@ pub(crate) struct ActiveTurn {
     pub(crate) turn_id: Option<String>,
     /// Set only after execution admission succeeds; retained through finishing.
     pub(crate) admitted: bool,
+    /// This turn was reserved to wake on agent mail already recorded in history.
+    pub(crate) from_recorded_mail: bool,
     pub(crate) task: Option<RunningTask>,
     pub(crate) sampling_interrupt: Option<SamplingInterrupt>,
     /// Present when input admission is closed; cancelled when the final batch is recorded.
     /// Reservations that have not started still accept inputs.
     pub(crate) finishing: Option<CancellationToken>,
+    /// Hosted mail can leave the queue before its ID is visible in history.
+    pub(crate) injected_mail_ids: HashSet<ResponseItemId>,
+    pub(crate) prompts: Prompts,
     pub(crate) turn_state: Arc<Mutex<TurnState>>,
 }
 
@@ -74,9 +78,12 @@ impl Default for ActiveTurn {
         Self {
             turn_id: None,
             admitted: false,
+            from_recorded_mail: false,
             task: None,
             sampling_interrupt: None,
             finishing: None,
+            injected_mail_ids: HashSet::new(),
+            prompts: Prompts::default(),
             turn_state: Arc::new(Mutex::new(TurnState::default())),
         }
     }
@@ -104,6 +111,7 @@ pub(crate) enum TaskKind {
 }
 
 pub(crate) struct RunningTask {
+    pub(crate) span_link: Option<codex_otel::SpanLink>,
     pub(crate) done: Arc<Notify>,
     pub(crate) kind: TaskKind,
     pub(crate) task: Arc<dyn AnySessionTask>,
@@ -113,6 +121,8 @@ pub(crate) struct RunningTask {
     pub(crate) handle: AbortOnDropHandle<()>,
     pub(crate) turn_context: Arc<TurnContext>,
     pub(crate) _agent_execution_guard: Option<AgentExecutionGuard>,
+    // Drops after the execution permit on abort. The finalizer holds it until the turn clears.
+    pub(crate) slot_released: Option<tokio_util::sync::DropGuard>,
     /// Follows the task into whichever finalizer claims its terminal event.
     pub(crate) outcome_handoff: Option<TaskTrackerToken>,
     pub(crate) _diagnostics_guard: GaugeGuard,
@@ -124,8 +134,6 @@ pub(crate) struct RunningTask {
 #[derive(Default)]
 pub(crate) struct TurnState {
     pending_approvals: Arc<PendingApprovals>,
-    pending_request_permissions: HashMap<String, PendingRequestPermissions>,
-    pending_user_input: HashMap<String, PendingUserInput>,
     pending_elicitations: HashMap<(String, RequestId), oneshot::Sender<ElicitationResponse>>,
     pending_dynamic_tools: HashMap<String, oneshot::Sender<DynamicToolCallResult>>,
     pub(crate) pending_input: TurnInputQueue,
@@ -168,14 +176,6 @@ impl PendingApproval {
             decision
         }
     }
-}
-
-pub(crate) struct PendingRequestPermissions {
-    pub(crate) tx_response: oneshot::Sender<RequestPermissionsResponse>,
-    pub(crate) requested_permissions: RequestPermissionProfile,
-    pub(crate) environment: TurnEnvironment,
-    /// Background cells can request permissions after a different turn becomes active.
-    pub(crate) turn_context: Arc<TurnContext>,
 }
 
 struct RegisteredApproval {
@@ -278,38 +278,8 @@ impl TurnState {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clear();
-        self.pending_request_permissions.clear();
-        self.pending_user_input.clear();
         self.pending_elicitations.clear();
         self.pending_dynamic_tools.clear();
-    }
-
-    pub(crate) fn insert_pending_request_permissions(
-        &mut self,
-        key: String,
-        pending_request_permissions: PendingRequestPermissions,
-    ) -> Option<PendingRequestPermissions> {
-        self.pending_request_permissions
-            .insert(key, pending_request_permissions)
-    }
-
-    pub(crate) fn remove_pending_request_permissions(
-        &mut self,
-        key: &str,
-    ) -> Option<PendingRequestPermissions> {
-        self.pending_request_permissions.remove(key)
-    }
-
-    pub(crate) fn insert_pending_user_input(
-        &mut self,
-        key: String,
-        pending: PendingUserInput,
-    ) -> Option<PendingUserInput> {
-        self.pending_user_input.insert(key, pending)
-    }
-
-    pub(crate) fn remove_pending_user_input(&mut self, key: &str) -> Option<PendingUserInput> {
-        self.pending_user_input.remove(key)
     }
 
     pub(crate) fn insert_pending_elicitation(

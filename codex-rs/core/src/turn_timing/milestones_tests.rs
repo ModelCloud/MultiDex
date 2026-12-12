@@ -33,6 +33,8 @@ fn breakdown(sampling_ms: u64, tools_ms: u64) -> TurnCriticalPath {
         duration_ms: sampling_ms + tools_ms,
         inference_ms: sampling_ms,
         sampling_ms,
+        sampling_engine_ttft_ms: None,
+        sampling_engine_generation_ms: None,
         compaction_ms: 0,
         auto_review_ms: 0,
         auto_review_overhead_ms: Some(0),
@@ -102,7 +104,6 @@ fn stale_and_cancelled_candidates_leave_the_second_source_available() {
     let tool = || MilestoneSourceId::DirectToolStart {
         call_id: "call".to_owned(),
         resource_uri: "app://send".to_owned(),
-        response_attempt_id: Some(3),
     };
     let first = capture
         .capture(watch, || at(20), TurnProfileState::path_at, tool)

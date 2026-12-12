@@ -55,6 +55,12 @@ struct CenterLayout {
 }
 
 impl AgentsOverviewView {
+    pub(super) fn dock_loading_glyph(&self, started_at: Instant) -> &'static str {
+        self.dock_motion.as_ref().map_or("", |(motion, frames)| {
+            loading_glyph_with_delay(started_at, LOADING_FRAME_INTERVAL, *motion, frames)
+        })
+    }
+
     fn center_layout(&self, area: Rect) -> CenterLayout {
         let state = self.state();
         let footer_height = u16::from(area.height >= 2);
@@ -149,7 +155,7 @@ impl Renderable for AgentsOverviewView {
             let mut state = self.state();
             state.list_area = layout.list;
             state.help_area = layout.body;
-            state.help_top
+            state.help_top.filter(|_| self.starting_task.is_none())
         };
         let help = help_top.is_some();
         if let Some(top) = help_top {
@@ -158,6 +164,7 @@ impl Renderable for AgentsOverviewView {
         }
         let mut state = self.state();
         state.row_hits.clear();
+        state.rendered_threads.clear();
         let header_active = self.hint_focus.is_active() && !help;
         let filter_keys = if header_active && !state.editing_metadata() {
             self.center_filter_hint()
@@ -298,11 +305,13 @@ impl Renderable for AgentsOverviewView {
             })
             .or_else(|| state.server_version_notice.clone());
         let footer = inset(layout.footer);
-        let progress = if help || state.connection_notice.is_some() || footer.is_empty() {
-            None
-        } else if let Some(opening) = state.opening_task {
-            Some(("Opening task…", opening.started_at))
-        } else if self.dock_motion.is_some() && history.is_none() && notice.is_none() {
+        let can_show_progress = !help && state.connection_notice.is_none() && !footer.is_empty();
+        let opening = state.opening_task;
+        let discovery = if can_show_progress
+            && self.dock_motion.is_some()
+            && history.is_none()
+            && notice.is_none()
+        {
             let full_label = "Loading additional tasks…";
             // Reserve a column each for the spinner and its trailing space.
             let label = if full_label.width() + 2 <= usize::from(footer.width) {
@@ -316,18 +325,29 @@ impl Renderable for AgentsOverviewView {
         } else {
             None
         };
+        // New tasks start idle. When the filter excludes them, keep the current
+        // selection and let the footer show progress until the live view takes over.
+        let starting_row = self
+            .starting_task
+            .as_ref()
+            .filter(|_| state.includes_status(AgentsOverviewGroup::Ready));
         drop(state);
-        if !help {
-            self.render_center_rows(
+        let status_visible = !help
+            && self.render_center_rows(
                 layout.list,
                 buf,
-                /*progress_in_footer*/ progress.is_some(),
+                starting_row,
+                /*progress_in_footer*/ discovery.is_some(),
             );
-        }
+        let progress = self
+            .starting_task
+            .as_ref()
+            .map(|task| ("Starting task…", task.started_at))
+            .or_else(|| opening.map(|task| ("Opening task…", task.started_at)))
+            .filter(|_| can_show_progress && !status_visible)
+            .or(discovery);
         if let Some((label, started_at)) = progress {
-            let glyph = self.dock_motion.as_ref().map_or("", |(motion, frames)| {
-                loading_glyph_with_delay(started_at, LOADING_FRAME_INTERVAL, *motion, frames)
-            });
+            let glyph = self.dock_loading_glyph(started_at);
             let glyph = if glyph.is_empty() { " " } else { glyph };
             line(
                 vec![
@@ -358,7 +378,7 @@ impl Renderable for AgentsOverviewView {
                     .set_style(Style::default().dim());
             }
         }
-        if !layout.details.is_empty() {
+        if !layout.details.is_empty() && starting_row.is_none() {
             self.render_details(layout.details, buf);
         }
     }

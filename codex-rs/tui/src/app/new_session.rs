@@ -7,6 +7,7 @@ use super::*;
 use crate::app_server_session::StartupLaunchChoices;
 use crate::app_server_session::launch_value;
 use crate::local_settings::LocalSettings;
+use codex_config::config_toml::is_reserved_model_provider_id;
 
 pub(crate) fn has_launch_setting(
     config: &Config,
@@ -39,10 +40,8 @@ pub(super) fn overlay_model_providers(
         .get("model_providers")
         .and_then(serde_json::Value::as_object)
     {
-        let built_in =
-            codex_model_provider_info::built_in_model_providers(/*openai_base_url*/ None);
         for (id, definition) in providers {
-            if !built_in.contains_key(id)
+            if !is_reserved_model_provider_id(id)
                 && let Ok(provider) = serde_json::from_value(definition.clone())
             {
                 config.model_providers.insert(id.clone(), provider);
@@ -96,6 +95,18 @@ impl App {
             &self.loader_overrides,
             &config.config_layer_stack,
         );
+        if server.thread_params_mode() == crate::ThreadParamsMode::Cloud
+            && self.loader_overrides.user_config_profile.is_some()
+            && !self.has_model_flag()
+        {
+            // On a switch from Local, validate profile defaults against the Cloud catalog too.
+            choices.model = None;
+        }
+        choices.apply_configured_reviewer(
+            &config.config_layer_stack,
+            self.runtime_approvals_reviewer_override
+                .or(self.harness_overrides.approvals_reviewer),
+        );
         let managed = server.managed_new_thread_defaults();
         choices.apply_model_defaults(managed);
         choices.apply_tier_defaults(managed, defaults);
@@ -146,6 +157,18 @@ impl App {
         if let Some(defaults) = defaults {
             overlay_model_providers(config, defaults);
         }
+        choices.persistent_available = server.persistent_available_for_new_chat(
+            config,
+            &config.model_provider_id,
+            config.model.as_deref(),
+            Some(&self.model_catalog),
+        ) && !self
+            .provider_writes
+            .get(&server.backend_id())
+            .is_some_and(|write| write.try_lock().map_or(true, |changed| *changed))
+            && !(self.model_catalog.backend == Some(server.backend_id())
+                && (self.chat_widget.restrict_model_picker_to_luna_reserve()
+                    || self.chat_widget.waiting_for_luna_reserve()));
         choices
     }
 
@@ -226,10 +249,11 @@ impl App {
                 defaults,
             );
         }
-        if let Err(error) = self.apply_runtime_policy_overrides_with_reviewer(
+        if let Err(error) = self.apply_runtime_policy_overrides_from(
             &mut config,
             RuntimePolicyOverrideScope::ExplicitOnly,
             settings.config.approvals_reviewer,
+            &settings.runtime,
         ) {
             if let Some(tui) = cloud_switch {
                 let events = tui.event_stream();

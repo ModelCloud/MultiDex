@@ -568,7 +568,7 @@ fn session_configured_event(model: &str) -> ThreadSessionState {
         read_only_history: false,
         thread_settings_confirmed: true,
         confirmed_permissions: None,
-        primary_environment_cwd: None,
+        default_environment_cwd: None,
         daybreak_enabled: false,
         windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
         thread_id: ThreadId::new(),
@@ -772,7 +772,7 @@ async fn session_info_preserves_styled_tooltip_links() {
 }
 
 #[tokio::test]
-async fn session_info_first_event_respects_tooltip_preference() {
+async fn session_info_first_event_only_commits_the_header() {
     let config = test_config().await;
     let mut local_settings = crate::test_support::client_settings(&config);
     for show_tooltips in [true, false] {
@@ -789,7 +789,7 @@ async fn session_info_first_event_respects_tooltip_preference() {
         );
 
         let rendered = render_transcript(&cell).join("\n");
-        assert_eq!(rendered.contains("To get started"), show_tooltips);
+        assert!(!rendered.contains("To get started"));
         assert!(!rendered.contains("Model just became available"));
         assert!(!rendered.contains("model changed:"));
     }
@@ -988,6 +988,7 @@ fn mcp_tools_output_from_statuses_renders_status_only_servers() {
         runtime_status: None,
         plugin_id: None,
         http_origin: None,
+        http_url: None,
         server_info: None,
         tools: HashMap::from([(
             "lookup".to_string(),
@@ -1025,6 +1026,7 @@ fn mcp_tools_output_from_statuses_renders_verbose_inventory() {
         runtime_status: None,
         plugin_id: None,
         http_origin: None,
+        http_url: None,
         server_info: None,
         tools: HashMap::from([(
             "lookup".to_string(),
