@@ -222,6 +222,8 @@ pub enum ResponseEvent {
     ServerReasoningIncluded(bool),
     Completed {
         response_id: String,
+        /// Engine measurements matched to this response by the stream reader.
+        engine_timing: Option<crate::ResponseEngineTiming>,
         token_usage: Option<TokenUsage>,
         usage_metadata: Option<ResponseUsageMetadata>,
         /// Reported reasoning removals by bounded reason. Missing or non-array
@@ -675,6 +677,11 @@ impl ResponseStreamReceiver {
 
     pub fn max_capacity(&self) -> usize {
         self.receiver.max_capacity()
+    }
+
+    /// Stop accepting new events while still allowing buffered ones to drain.
+    pub fn close(&mut self) {
+        self.receiver.close();
     }
 }
 

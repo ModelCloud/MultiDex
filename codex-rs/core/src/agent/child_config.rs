@@ -16,10 +16,13 @@ use codex_models_manager::manager::RefreshStrategy;
 use codex_models_manager::manager::SharedModelsManager;
 use codex_protocol::config_types::SERVICE_TIER_DEFAULT_REQUEST_VALUE;
 use codex_protocol::models::BaseInstructions;
+use codex_protocol::openai_models::ModelInfo;
 use codex_protocol::openai_models::ModelOrigin;
 use codex_protocol::openai_models::ModelPreset;
 use codex_protocol::openai_models::ReasoningEffort;
 use codex_protocol::openai_models::ReasoningEffortPreset;
+use codex_protocol::openai_models::ensure_reasoning_effort_supported;
+use codex_protocol::openai_models::find_model;
 use codex_protocol::protocol::MultiAgentVersion;
 
 pub(crate) const MAX_SPAWN_AGENT_MODEL_OVERRIDES: usize = 16;
@@ -243,6 +246,9 @@ fn apply_spawn_agent_runtime_overrides(
         .set(turn.approval_policy())
         .map_err(|err| format!("approval_policy is invalid: {err}"))?;
     config.approvals_reviewer = turn.config.approvals_reviewer;
+    config
+        .spawn_environment_ids
+        .clone_from(&turn.config.spawn_environment_ids);
     #[allow(deprecated)]
     let turn_cwd = turn.cwd.clone();
     config.cwd = turn_cwd;
@@ -350,9 +356,9 @@ async fn apply_requested_spawn_agent_model_overrides(
 
         config.model = Some(selected_model_name.clone());
         if let Some(reasoning_effort) = requested_reasoning_effort {
-            validate_spawn_agent_reasoning_effort(
+            ensure_spawn_agent_effort_supported(
                 &selected_model_name,
-                &selected_model_info.supported_reasoning_levels,
+                &selected_model_info,
                 &reasoning_effort,
             )?;
             config.model_reasoning_effort = Some(reasoning_effort);
@@ -482,10 +488,21 @@ async fn apply_spawn_agent_role(
         return Ok(());
     }
 
-    validate_spawn_agent_reasoning_effort(
-        &model,
-        &model_info.supported_reasoning_levels,
-        &reasoning_effort,
+    ensure_spawn_agent_effort_supported(&model, &model_info, &reasoning_effort)
+}
+
+fn ensure_spawn_agent_effort_supported(
+    model: &str,
+    model_info: &ModelInfo,
+    requested: &ReasoningEffort,
+) -> Result<(), String> {
+    ensure_reasoning_effort_supported(
+        model,
+        model_info
+            .supported_reasoning_levels
+            .iter()
+            .map(|preset| &preset.effort),
+        requested,
     )
 }
 

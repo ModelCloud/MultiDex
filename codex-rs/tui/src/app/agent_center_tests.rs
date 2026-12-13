@@ -1,6 +1,8 @@
 //! Dashboard rows, paging, metadata clipping and status-filter regressions.
 
 use super::*;
+use crate::app::agents_overview_discovery::HistorySort;
+use crate::app::agents_overview_view::StartingTask;
 use crate::app::owned_transcript::tests::buffer_text;
 use assert_matches::assert_matches;
 use crossterm::event::MouseEvent;
@@ -41,7 +43,294 @@ pub(super) fn screen(view: &AgentsOverviewView, width: u16, height: u16) -> Stri
 }
 
 #[tokio::test]
-async fn live_center_home_and_end_preserve_selection_across_refreshes() {
+async fn starting_task_follows_its_project_and_preserves_the_live_page() {
+    let app = make_test_app().await;
+    let [first, last] = std::array::from_fn(|_| ThreadId::new());
+    let threads = [(first, "First", "a"), (last, "Last", "c")].map(|(id, name, folder)| {
+        let mut thread =
+            overview_thread(id, /*parent_thread_id*/ None, name, ThreadStatus::Idle);
+        thread.cwd = test_path_buf(&format!("/tmp/project-{folder}"))
+            .abs()
+            .into();
+        thread
+    });
+    let mut view = app.agents_overview_view(threads.into(), Some(first));
+    view.dock_focused = Some(false);
+    view.dock_motion = Some((
+        crate::motion::MotionMode::Reduced,
+        crate::tui::FrameRequester::test_dummy(),
+    ));
+    let compact = |view: &AgentsOverviewView| screen(view, /*width*/ 48, /*height*/ 10);
+    let before = compact(&view);
+    let rows = |view: &AgentsOverviewView| {
+        screen(view, /*width*/ 48, /*height*/ 24)
+            .lines()
+            .map(str::trim)
+            .filter(|line| {
+                line.starts_with("/tmp/project")
+                    || line.starts_with(['›', '○'])
+                    || line.contains("Starting…")
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    view.starting_task = Some(StartingTask {
+        name: "Design review".into(),
+        started_at: std::time::Instant::now(),
+        cwd: test_path_buf("/tmp/project-c"),
+    });
+    insta::assert_snapshot!(rows(&view), @r"
+    /tmp/project-a  1
+    ○ First
+    /tmp/project-c  2
+    › ○ Design review
+    ◌ Starting…
+    ○ Last
+    ");
+    let scrolled = compact(&view);
+    assert!(scrolled.contains("/tmp/project-c  2"));
+    assert!(scrolled.contains("› ○ Design review"));
+    assert!(scrolled.contains("Starting…"));
+    view.starting_task.as_mut().unwrap().cwd = test_path_buf("/tmp/project-b");
+    insta::assert_snapshot!(rows(&view), @r"
+    /tmp/project-a  1
+    ○ First
+    /tmp/project-b  1
+    › ○ Design review
+    ◌ Starting…
+    /tmp/project-c  1
+    ○ Last
+    ");
+    view.starting_task = None;
+    assert_eq!(compact(&view), before);
+}
+
+#[tokio::test]
+async fn starting_task_respects_the_status_filter() {
+    let app = make_test_app().await;
+    let id = ThreadId::new();
+    let task = overview_thread(
+        id,
+        /*parent_thread_id*/ None,
+        "Running job",
+        ThreadStatus::Active {
+            active_flags: vec![],
+        },
+    );
+    let mut view = app.agents_overview_view(vec![task], Some(id));
+    view.dock_focused = Some(true);
+    view.dock_motion = Some((
+        crate::motion::MotionMode::Reduced,
+        crate::tui::FrameRequester::test_dummy(),
+    ));
+    view.handle_key_event(KeyCode::Tab.into()); // Needs you
+    view.handle_key_event(KeyCode::Tab.into()); // Working
+    let render = |view: &AgentsOverviewView| screen(view, /*width*/ 48, /*height*/ 16);
+    let before = render(&view);
+    assert!(before.contains("› ● Running job"));
+    view.starting_task = Some(StartingTask {
+        name: "Design review".into(),
+        started_at: std::time::Instant::now(),
+        cwd: view.rows[0].thread.cwd.to_path_buf(),
+    });
+    let working = render(&view);
+    let (rows, footer) = working.rsplit_once('\n').unwrap();
+    assert_eq!(rows, before.rsplit_once('\n').unwrap().0);
+    insta::assert_snapshot!(footer.trim(), @"◌ Starting task…");
+
+    view.handle_key_event(KeyCode::Tab.into()); // Ready
+    let ready = render(&view);
+    assert!(ready.contains("› ○ Design review"));
+    assert!(ready.contains("Starting…"));
+    assert!(!ready.contains("Starting task…"));
+}
+
+#[tokio::test]
+async fn task_progress_follows_the_visible_status() {
+    use crate::app::agents_overview_view::OpeningTask;
+
+    let app = make_test_app().await;
+    let id = ThreadId::new();
+    let task = overview_thread(
+        id,
+        /*parent_thread_id*/ None,
+        "Investigate retry",
+        ThreadStatus::Idle,
+    );
+    let mut view = app.agents_overview_view(vec![task], Some(id));
+    view.dock_focused = Some(true);
+    view.dock_motion = Some((
+        crate::motion::MotionMode::Reduced,
+        crate::tui::FrameRequester::test_dummy(),
+    ));
+    let state = &app.agents_overview.view_state;
+    let opening = OpeningTask {
+        thread_id: id,
+        started_at: std::time::Instant::now(),
+    };
+    view.starting_task = Some(StartingTask {
+        name: "Design review".into(),
+        started_at: opening.started_at,
+        cwd: view.rows[0].thread.cwd.to_path_buf(),
+    });
+    let starting = screen(&view, /*width*/ 36, /*height*/ 7);
+    assert!(starting.contains("› ○ Design review"));
+    insta::assert_snapshot!(starting.lines().last().unwrap().trim(), @"◌ Starting task…");
+    view.starting_task = None;
+
+    let compact = || screen(&view, /*width*/ 36, /*height*/ 7);
+    let before = compact();
+    state.lock().unwrap().opening_task = Some(opening);
+    let pending = compact();
+    assert!(pending.contains("Investigate retry"));
+    insta::assert_snapshot!(pending.lines().last().unwrap().trim(), @"◌ Opening task…");
+
+    // With room for the status, reverse video must keep a continuous selection fill.
+    let area = Rect::new(
+        /*x*/ 0, /*y*/ 0, /*width*/ 36, /*height*/ 14,
+    );
+    let mut buf = ratatui::buffer::Buffer::empty(area);
+    crate::terminal_palette::with_test_palette(
+        /*colors*/ None,
+        || view.render(area, &mut buf),
+    );
+    let spinner = buf
+        .content
+        .iter()
+        .position(|cell| cell.symbol() == "◌")
+        .unwrap();
+    let label = &buf.content[spinner + 2];
+    assert_eq!(label.symbol(), "O");
+    assert!(label.modifier.contains(ratatui::style::Modifier::REVERSED));
+    assert_eq!(buf.content[spinner].style(), label.style());
+    assert!(buffer_text(&buf).lines().last().unwrap().contains("? help"));
+    state.lock().unwrap().opening_task = None;
+    assert_eq!(compact(), before);
+
+    // If the search is closed while opening a history-only result, feedback moves to the footer.
+    state.lock().unwrap().has_more = true;
+    view.handle_key_event(KeyCode::Char('/').into());
+    view.handle_paste("Investigate retry".into());
+    view.rows[0].search_id = Some(state.lock().unwrap().history.as_ref().unwrap().id);
+    view.handle_key_event(KeyCode::Enter.into());
+    view.handle_key_event(KeyCode::Esc.into());
+    state.lock().unwrap().opening_task = Some(opening);
+    let pending = screen(&view, /*width*/ 80, /*height*/ 14);
+    insta::assert_snapshot!(pending.lines().last().unwrap().trim(), @"◌ Opening task…");
+}
+#[tokio::test]
+async fn dot_row_shares_task_columns_before_the_pinned_group() {
+    let mut app = make_test_app().await;
+    app.config
+        .features
+        .enable(codex_features::Feature::TuiDots)
+        .unwrap();
+    let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
+    app.app_event_tx = AppEventSender::new(tx);
+    let id = ThreadId::from_u128(/*value*/ 42);
+    let mut task = overview_thread(
+        id,
+        /*parent_thread_id*/ None,
+        "Pinned task",
+        ThreadStatus::Idle,
+    );
+    task.updated_at = 4_000_000_000;
+    app.agents_overview.pins_by_backend =
+        [(crate::backend_id::BackendId::new(), Some(vec![id]))].into();
+    use crate::app::agents_overview_view::command_center::DotRow;
+    app.chat_widget.update_account_state(
+        /*status_account_display*/ None, /*plan_type*/ None,
+        /*has_chatgpt_account*/ true, /*has_codex_backend_auth*/ true,
+    );
+    app.threads.dots.directory.discovery = crate::app::dots::Discovery::Loading(Uuid::new_v4());
+    let render = |view: &AgentsOverviewView| {
+        screen(view, /*width*/ 88, /*height*/ 14)
+            .lines()
+            .skip_while(|line| !line.contains("Updated") && !line.contains("Created"))
+            .take_while(|line| !line.trim_start().starts_with("? help"))
+            .collect::<Vec<_>>()
+            .join("\n")
+            .trim_end()
+            .to_owned()
+    };
+    let loading = render(&app.agents_overview_view(vec![task.clone()], Some(id)));
+    app.threads.dots.directory.discovery = crate::app::dots::Discovery::Idle;
+    let mut view = app.agents_overview_view(vec![task], Some(id));
+    view.set_dot_rows(
+        vec![
+            DotRow {
+                id: "personal".into(),
+                name: "Review Dot".into(),
+                primary: true,
+                shared: false,
+                status: "Working",
+                color: crate::dot::live::Activity::Working.color(),
+                created_at: Some((chrono::Utc::now() - chrono::TimeDelta::hours(84)).timestamp()),
+                updated_at: Some(4_000_000_000),
+            },
+            DotRow {
+                id: "shared".into(),
+                name: "Shared Dot".into(),
+                primary: false,
+                shared: true,
+                status: "Available",
+                color: ratatui::style::Color::DarkGray,
+                created_at: None,
+                updated_at: None,
+            },
+        ],
+        /*previous*/ None,
+    );
+    view.handle_key_event(KeyCode::Home.into());
+    let expanded = render(&view);
+    view.handle_key_event(KeyCode::Down.into());
+    assert!(render(&view).contains("› ◈ Shared Dot"));
+    view.handle_key_event(KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT));
+    assert!(render(&view).contains("› ○ Pinned task"));
+    view.handle_key_event(KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT));
+    assert!(render(&view).contains("› ◈ Shared Dot"));
+    view.handle_key_event(KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT));
+    assert!(render(&view).contains("› ◈ Review Dot"));
+    view.handle_key_event(KeyCode::Char('/').into());
+    view.handle_paste("Shared Dot".into());
+    let searched = render(&view);
+    assert!(searched.contains("› ◈ Shared Dot"));
+    view.handle_key_event(KeyCode::Esc.into());
+    assert!(render(&view).contains("› ◈ Review Dot"));
+    view.handle_key_event(KeyCode::Char('/').into());
+    view.handle_paste("Review Dot".into());
+    view.handle_key_event(KeyCode::Tab.into());
+    let created = render(&view);
+    view.handle_key_event(KeyCode::Tab.into());
+    view.handle_key_event(KeyCode::Esc.into());
+    insta::assert_snapshot!(
+        "dot_row_in_task_columns",
+        format!("{loading}\n\n{expanded}\n\n{searched}\n\n{created}")
+    );
+
+    let state = &app.agents_overview.view_state;
+    {
+        let mut state = state.lock().unwrap();
+        state.has_more = true;
+        state.search_sort = HistorySort::Relevance;
+    }
+    view.handle_key_event(KeyCode::Char('/').into());
+    view.handle_paste("Dot".into());
+    assert!(state.lock().unwrap().history.is_some());
+    view.handle_key_event(KeyCode::Down.into());
+    // A ranked result arriving before Enter must not switch back to the first Dot.
+    view.select_first_ranked_match(/*selected*/ None);
+    view.handle_key_event(KeyCode::Enter.into());
+    assert!(state.lock().unwrap().history.is_none());
+    let selected = std::iter::from_fn(|| events.try_recv().ok()).find_map(|event| match event {
+        AppEvent::Dot(crate::dot::Event::Open(id)) => id,
+        _ => None,
+    });
+    assert_eq!(selected.as_deref(), Some("shared"));
+}
+
+#[tokio::test]
+async fn live_center_jumps_preserve_selection_across_refreshes() {
     let mut app = make_test_app().await;
     let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
     app.app_event_tx = AppEventSender::new(tx);
@@ -55,7 +344,7 @@ async fn live_center_home_and_end_preserve_selection_across_refreshes() {
     state.lock().unwrap().has_more = true;
     let view = || app.agents_overview_view(vec![thread.clone()], /*selected_thread_id*/ None);
     let mut center = view();
-    center.handle_key_event(KeyCode::End.into());
+    center.handle_key_event(KeyCode::Char('G').into());
     assert!(screen(&view(), /*width*/ 88, /*height*/ 14).contains("›   Show more"));
     let mut center = view();
     center.handle_key_event(KeyCode::Home.into());
@@ -124,7 +413,7 @@ async fn live_center_keeps_status_order_across_progress_refreshes() {
         thread.updated_at = 4_000_000_100 + step as i64;
         thread.preview = format!("Progress update {step}");
         threads.rotate_left(/*mid*/ 1);
-        app.agents_overview.threads = threads
+        app.threads.overview.threads = threads
             .iter()
             .cloned()
             .map(|thread| (ThreadId::from_string(&thread.id).unwrap(), Some(thread)))
@@ -299,6 +588,8 @@ async fn live_center_sorts_arrivals_and_status_transitions_by_update_time() {
             events.try_recv(),
             Ok(AppEvent::SelectAgentsOverviewThread { thread_id }) if thread_id == alpha
         );
+        let state = &app.agents_overview.view_state;
+        state.lock().unwrap().finish_search();
     }
     view.handle_key_event(KeyCode::Tab.into()); // Needs you hides Alpha before the next paint.
     view.click_row(point(alpha_y));
@@ -389,7 +680,7 @@ async fn live_center_status_order_tracks_updates_while_filtered_and_pinned() {
 async fn live_center_columns() {
     let mut app = make_test_app().await;
     let current = ThreadId::from_u128(/*value*/ 42);
-    app.primary_thread_id = Some(current);
+    app.bind_task_root(current);
     let cloud = crate::backend_id::BackendId::new();
     app.backend_registry = crate::app::backend_registry::BackendRegistry::new([cloud].into());
     assert!(app.backend_registry.observe(cloud, current));
@@ -447,13 +738,15 @@ async fn live_center_columns() {
         "Child",
         ThreadStatus::Idle,
     ));
+    app.bind_thread_view(Some(child));
     crate::chatwidget::activate_voice_for_thread(&mut app.chat_widget, child);
     app.agents_overview.pins_by_backend = [(
         crate::backend_id::BackendId::new(),
         Some(vec![current, ThreadId::from_u128(/*value*/ 44)]),
     )]
     .into();
-    app.agents_overview
+    app.threads
+        .overview
         .unread
         .insert(ThreadId::from_u128(/*value*/ 47));
     let mut view = app.agents_overview_view(threads, Some(current));
@@ -597,6 +890,13 @@ async fn live_center_pages_visible_rows_without_wrapping() {
             .collect::<Vec<_>>();
         let mut view = app.agents_overview_view(threads.clone(), Some(first));
         if offline {
+            // Cross both a project boundary and the start of the archive.
+            let archived = view
+                .rows
+                .iter()
+                .position(|row| row.thread_id == ThreadId::from_u128(100 + count - 1))
+                .unwrap();
+            view.rows[archived].archived = true;
             // Each title and its context should be reachable in a short viewport.
             for height in 7..=11 {
                 use crossterm::event::MouseEventKind;
@@ -618,6 +918,21 @@ async fn live_center_pages_visible_rows_without_wrapping() {
                         );
                         pages.push_str(&frame);
                     }
+                    if height == 8 {
+                        let archive_page = pages
+                            .lines()
+                            .skip_while(|line| !line.contains("Archived"))
+                            .take(2)
+                            .map(str::trim)
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        insta::allow_duplicates! {
+                            insta::assert_snapshot!(archive_page, @r"
+                            Archived
+                            ○ Paging task 29
+                            ");
+                        }
+                    }
                     for index in 0..count {
                         assert!(pages.contains(&format!("Paging task {index:02}")));
                         if height > 7 {
@@ -631,6 +946,7 @@ async fn live_center_pages_visible_rows_without_wrapping() {
                 }
                 view.follow_keyboard_selection();
             }
+            view.rows[archived].archived = false;
             app.agents_overview
                 .view_state
                 .lock()
@@ -661,7 +977,7 @@ async fn live_center_pages_visible_rows_without_wrapping() {
             assert!(view.scroll_mouse(WHEEL_DOWN));
             assert_eq!(page(&view), next_page);
 
-            app.primary_thread_id = Some(first);
+            app.bind_task_root(first);
             let mut current = app.agents_overview_view(threads, Some(first));
             current.follow_changed_conversation(&view);
             assert_eq!(page(&current), first_page);
@@ -766,6 +1082,11 @@ async fn live_center_pages_full_task_rows_and_restores_the_first_heading() {
         assert_eq!(selected(&view), expected);
     }
 
+    view.handle_key_event(KeyCode::Char('g').into());
+    assert_eq!(selected(&view), ids[0]);
+    view.handle_key_event(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::SHIFT));
+    assert_eq!(selected(&view), ids[29]);
+
     // Three visible lines fit one complete title and detail pair.
     view.handle_key_event(KeyCode::Home.into());
     screen(&view, /*width*/ 40, /*height*/ 9);
@@ -787,9 +1108,33 @@ async fn live_center_pages_full_task_rows_and_restores_the_first_heading() {
     screen(&view, /*width*/ 40, /*height*/ 12);
     view.handle_key_event(KeyCode::Char('?').into());
     screen(&view, /*width*/ 80, /*height*/ 16);
+    assert!(app.agents_overview.view().rendered_threads.is_empty());
     view.handle_key_event(KeyCode::Esc.into());
     view.handle_key_event(KeyCode::PageDown.into());
     assert_eq!(screen(&view, /*width*/ 80, /*height*/ 16), second_page);
+    // Only painted tasks subscribe, with the highlight first even in an unfocused dock.
+    let other = crate::backend_id::BackendId::new();
+    let owner = app.selected_backend_id();
+    view.rows[0].backend_id = None;
+    view.rows[2].backend_id = Some(other);
+    view.rows[4].archived = true;
+    for code in [KeyCode::Home, KeyCode::Down, KeyCode::Down] {
+        view.handle_key_event(code.into());
+    }
+    view.dock_focused = Some(false);
+    screen(&view, /*width*/ 80, /*height*/ 16);
+    let visible = || app.agents_overview.view().rendered_threads.clone();
+    assert_eq!(visible()[..2], [other.thread(ids[2]), owner.thread(ids[1])]);
+    assert!(!visible().contains(&owner.thread(ids[4])));
+    let narrow = screen(&view, /*width*/ 36, /*height*/ 7);
+    assert_eq!(visible(), [other.thread(ids[2])]);
+    let row = painted_row(&narrow, "Paging task 3");
+    assert!(view.scroll_mouse(MouseEvent { row, ..WHEEL_DOWN }));
+    screen(&view, /*width*/ 36, /*height*/ 7);
+    assert_eq!(visible(), [owner.thread(ids[3])]);
+    app.agents_overview.view().connection_notice = Some("Offline");
+    screen(&view, /*width*/ 80, /*height*/ 16);
+    assert!(visible().is_empty());
 }
 
 #[tokio::test]
@@ -935,10 +1280,11 @@ async fn live_center_rename_retains_target_when_status_leaves_filter() -> Result
         assert_eq!(view.rows[view.selected_index().unwrap()].thread_id, other);
         if key == KeyCode::Enter {
             let rename = rx.try_recv().unwrap();
+            // The newline becomes a space, so `cw` changes only the first word.
             assert!(
-                matches!(&rename, AppEvent::RenameAgentsOverviewThread { thread_id, name } if *thread_id == id && name == "Target!")
+                matches!(&rename, AppEvent::RenameAgentsOverviewThread { thread_id, name } if *thread_id == id && name == "Target! get")
             );
-            app.agents_overview.threads = threads
+            app.threads.overview.threads = threads
                 .iter()
                 .map(|thread| {
                     (
@@ -953,10 +1299,12 @@ async fn live_center_rename_retains_target_when_status_leaves_filter() -> Result
             let mut tui = crate::tui::test_support::make_test_tui()?;
             // Synthetic IDs have no rollout: the server rejects the rename.
             Box::pin(app.handle_event(&mut tui, &mut server, rename)).await?;
+            let completed = next_rename_result(&mut rx).await;
+            app.handle_event(&mut tui, &mut server, completed).await?;
             let mut retry = app.agents_overview_view(threads.clone(), Some(other));
             assert_eq!(retry.rows[retry.selected_index().unwrap()].thread_id, id);
             retry.handle_key_event(KeyCode::Enter.into());
-            assert!(std::iter::from_fn(|| rx.try_recv().ok()).any(|event| matches!(event, AppEvent::RenameAgentsOverviewThread { thread_id, name } if thread_id == id && name == "Target!")));
+            assert!(std::iter::from_fn(|| rx.try_recv().ok()).any(|event| matches!(event, AppEvent::RenameAgentsOverviewThread { thread_id, name } if thread_id == id && name == "Target! get")));
             server.shutdown().await?;
         } else {
             assert!(rx.try_recv().is_err());
@@ -1044,7 +1392,7 @@ async fn live_center_navigation_and_complete_hints() {
     for (name, width, height) in [
         ("live_center_help_three_columns", 100, 24),
         ("live_center_help_two_columns", 60, 24),
-        ("live_center_help_one_column", 40, 32),
+        ("live_center_help_one_column", 40, 34),
         ("live_center_navigation_and_complete_hints", 40, 24),
     ] {
         insta::assert_snapshot!(name, screen(&view, width, height));
@@ -1054,7 +1402,7 @@ async fn live_center_navigation_and_complete_hints() {
     assert_ne!(screen(&view, /*width*/ 40, /*height*/ 24), top);
     view.handle_key_event(KeyCode::PageDown.into());
     let bottom = screen(&view, /*width*/ 40, /*height*/ 24);
-    assert!(bottom.contains("/         Search") && bottom.contains("g         Group"));
+    assert!(bottom.contains("/         Search") && bottom.contains("⌃g        Group"));
     assert_eq!(first_open_end, bottom);
     assert!(!view.scroll_mouse(WHEEL_DOWN));
     assert!(view.scroll_mouse(MouseEvent {
@@ -1150,6 +1498,7 @@ async fn live_center_fixed_shortcuts_yield_to_configured_actions() {
                 .server_version_notice = None;
             view.handle_key_event(KeyCode::Char('/').into());
             assert!(!screen(&view, /*width*/ 100, /*height*/ 24).contains("enter open"));
+            assert_matches!(rx.try_recv(), Ok(AppEvent::SearchAgentsOverview(..)));
         }
         view.handle_key_event(key);
         assert!(!view.is_complete());
@@ -1166,10 +1515,14 @@ async fn live_center_hints_follow_configured_bindings() {
     let mut app = make_test_app_with_chat().await;
     let config: TuiKeymap = toml::from_str(
         r#"
+[global]
+open_external_editor = 'ctrl-g'
+focus_pane_right = 'g'
 [list]
 move_up = 'k'
 move_down = 'j'
 page_up = []
+jump_bottom = 'f8'
 [agents]
 archive = []
 rename = 'z r'
@@ -1177,7 +1530,7 @@ toggle_pin = 'z p'
 "#,
     )
     .unwrap();
-    app.keymap = RuntimeKeymap::from_config(&config).unwrap();
+    app.keymap = RuntimeKeymap::for_session(&config, /*workspace*/ true).unwrap();
     app.agents_overview.pins_by_backend =
         [(crate::backend_id::BackendId::new(), Some(Vec::new()))].into();
     let view = app.agents_overview_view(Vec::new(), /*selected_thread_id*/ None);
@@ -1245,6 +1598,10 @@ async fn live_center_search_row_appears_only_while_editing() {
         let created = screen(&view, area.width, area.height);
         assert!(created.contains("Status  Created"), "{created}");
         assert!(created.contains("Tab sort (Created)"), "{created}");
+        view.handle_key_event(KeyCode::BackTab.into());
+        assert!(screen(&view, area.width, area.height).contains("Tab sort (Relevance)"));
+        view.handle_key_event(KeyEvent::new(KeyCode::Tab, KeyModifiers::SHIFT));
+        assert!(screen(&view, area.width, area.height).contains("Tab sort (Updated)"));
         view.handle_key_event(KeyCode::Tab.into());
         view.handle_key_event(KeyCode::Esc.into());
         assert_eq!(screen(&view, area.width, area.height), idle);
@@ -1256,6 +1613,91 @@ async fn live_center_search_row_appears_only_while_editing() {
         assert!(screen(&view, area.width, area.height).contains("Task to find"));
         view.handle_key_event(KeyCode::Esc.into());
     }
+}
+
+#[tokio::test]
+async fn empty_search_moves_archives_below_active_groups_and_opens_them_by_id() -> Result<()> {
+    let (mut app, mut rx, _) = make_test_app_with_channels().await;
+    let session = crate::start_embedded_app_server_for_picker(&app.config).await?;
+    let owner = session.backend_id();
+    app.bind_test_backend(owner);
+    app.backend_registry.connect(&session);
+    let [active, pin] = [ThreadId::new(), ThreadId::new()];
+    for (id, name) in [(active, "Active task"), (pin, "Saved task")] {
+        app.backend_registry.observe(owner, id);
+        app.threads.overview.threads.insert(
+            id,
+            Some(overview_thread(
+                id,
+                /*parent_thread_id*/ None,
+                name,
+                ThreadStatus::NotLoaded,
+            )),
+        );
+    }
+    app.agents_overview
+        .pins_by_backend
+        .insert(owner, Some(vec![pin]));
+    app.threads.overview.unread.insert(pin);
+    let rows = |app: &App| {
+        app.threads
+            .overview
+            .threads
+            .values()
+            .flatten()
+            .cloned()
+            .collect()
+    };
+    let mut view = app.agents_overview_view(rows(&app), Some(pin));
+    view.handle_key_event(KeyCode::Char('/').into());
+    let _ = screen(&view, /*width*/ 88, /*height*/ 20);
+    let scan = std::iter::from_fn(|| rx.try_recv().ok())
+        .find_map(|event| match event {
+            AppEvent::SearchAgentsOverview(id, _) => Some(id),
+            _ => None,
+        })
+        .expect("empty search");
+    app.agents_overview.search_id = scan;
+    app.track_agents_overview_notification(&ServerNotification::ThreadArchived(
+        ThreadArchivedNotification {
+            thread_id: pin.to_string(),
+        },
+    ));
+    view = app.agents_overview_view(rows(&app), Some(pin));
+    assert!(view.rows[view.selected_index().unwrap()].unread);
+    let rendered = screen(&view, /*width*/ 88, /*height*/ 20);
+    assert!(painted_row(&rendered, "Active task") < painted_row(&rendered, "Archived"));
+    let headings = rendered
+        .lines()
+        .skip_while(|line| !line.contains("Archived"))
+        .take(2)
+        .map(str::trim)
+        .collect::<Vec<_>>()
+        .join("\n");
+    insta::assert_snapshot!(headings, @r"
+    Archived
+    Pinned  1
+    ");
+    let enter_hint = rendered
+        .lines()
+        .flat_map(|line| line.split('·'))
+        .map(str::trim)
+        .find(|hint| hint.starts_with("enter "))
+        .expect("selection hint");
+    insta::assert_snapshot!(enter_hint, @"enter open");
+    view.handle_key_event(KeyCode::Delete.into());
+    assert!(rx.try_recv().is_err());
+    view.handle_key_event(KeyCode::Enter.into());
+    assert_matches!(rx.try_recv(), Ok(AppEvent::SelectAgentsOverviewThread { thread_id }) if thread_id == pin);
+    app.track_agents_overview_notification(&ServerNotification::ThreadDeleted(
+        ThreadDeletedNotification {
+            thread_id: pin.to_string(),
+        },
+    ));
+    let view = app.agents_overview_view(rows(&app), /*selected_thread_id*/ None);
+    assert_eq!(view.thread_ids(), vec![active]);
+    session.shutdown().await?;
+    Ok(())
 }
 
 #[tokio::test]
@@ -1279,7 +1721,10 @@ async fn backspace_edits_search_and_rename_without_deleting_tasks() {
         view.handle_key_event(KeyCode::Backspace.into());
         assert_eq!(screen(&view, /*width*/ 88, /*height*/ 16), initial);
         if key == '/' {
-            assert_matches!(rx.try_recv(), Ok(AppEvent::SearchAgentsOverview(..)));
+            // Initial empty query, edit, then back to the empty query.
+            for _ in 0..3 {
+                assert_matches!(rx.try_recv(), Ok(AppEvent::SearchAgentsOverview(..)));
+            }
         }
         assert!(rx.try_recv().is_err());
         view.handle_key_event(KeyCode::Esc.into());
@@ -1293,15 +1738,16 @@ async fn overview_clears_voice_badge_after_async_close() -> Result<()> {
     crate::chatwidget::activate_voice_for_thread(&mut app.chat_widget, owner);
     app.chat_widget.park_voice();
     let (visible, _, _, _) = crate::chatwidget::tests::make_chatwidget_manual_with_sender().await;
-    app.background_voice = Some(Box::new(std::mem::replace(&mut app.chat_widget, visible)));
-    app.primary_thread_id = Some(owner);
+    app.background_voice = Some(std::mem::replace(&mut app.chat_widget, visible).into());
+    app.bind_task_root(owner);
     let thread = overview_thread(
         owner,
         /*parent_thread_id*/ None,
         "Voice owner",
         ThreadStatus::Idle,
     );
-    app.agents_overview
+    app.threads
+        .overview
         .threads
         .insert(owner, Some(thread.clone()));
     let view = app.agents_overview_view(vec![thread], Some(owner));
@@ -1402,6 +1848,9 @@ async fn workspace_navigation_preserves_the_draft_and_reading_position() -> Resu
         RuntimeKeymap::for_session(&app.local_settings.tui.keymap, /*workspace*/ true).unwrap();
     app.local_settings.transcript_mode = crate::transcript_mode::TranscriptMode::Owned;
     let id = ThreadId::from_u128(/*value*/ 12);
+    app.bind_test_backend(server.backend_id());
+    app.backend_registry.connect(&server);
+    assert!(app.backend_registry.observe(server.backend_id(), id));
     attach_thread(&mut app, id);
     let mut title = "Investigate retry";
     let mut task = overview_thread(
@@ -1417,7 +1866,7 @@ async fn workspace_navigation_preserves_the_draft_and_reading_position() -> Resu
     });
     task.updated_at = 4_000_000_000;
     app.agents_overview.initialized.insert(server.backend_id());
-    app.agents_overview.threads.insert(id, Some(task));
+    app.threads.overview.threads.insert(id, Some(task));
     app.agents_overview
         .pins_by_backend
         .insert(server.backend_id(), Some(vec![id]));
@@ -1430,8 +1879,7 @@ async fn workspace_navigation_preserves_the_draft_and_reading_position() -> Resu
     crate::boxed_future!(app.handle_tui_event(&mut tui, &mut server, paste)).await?;
 
     app.render_chat_widget_frame(&mut tui, wide)?;
-    app.transcript_view
-        .scroll(&app.transcript_cells, /*rows*/ -10);
+    app.scroll_transcript(/*rows*/ -10);
     app.render_chat_widget_frame(&mut tui, wide)?;
     let before = buffer_text(tui.terminal.previous_buffer());
     let first = before.lines().next().unwrap().trim();
@@ -1495,6 +1943,9 @@ async fn workspace_navigation_preserves_the_draft_and_reading_position() -> Resu
         let buffer = tui.terminal.previous_buffer();
         let screen = buffer_text(buffer);
         assert_eq!(app.workspace_center_owns_input(), center_focused, "{label}");
+        let visible = (size == wide || center_focused).then_some(server.backend_id().thread(id));
+        let rows = app.agents_overview.view().rendered_threads.clone();
+        assert_eq!(rows, visible.as_slice(), "{label}");
         if size == wide && wide_styles.len() < 2 {
             wide_styles.push([title, "All 1", "Keep this draft"].map(|text| {
                 let (row, prefix) = screen
@@ -1514,6 +1965,17 @@ async fn workspace_navigation_preserves_the_draft_and_reading_position() -> Resu
             screens.push(format!("{label}\n{screen}"));
         }
     }
+    app.paint_docked_task_opening(&mut tui, id)?;
+    let frame = buffer_text(tui.terminal.previous_buffer());
+    let status = frame
+        .lines()
+        .find(|line| line.contains("retry-fix"))
+        .and_then(|line| line.split_once('│'))
+        .expect("docked task status")
+        .0;
+    insta::assert_snapshot!(status.trim(), @"◌ Opening… · retry-fix");
+    app.finish_docked_task_opening(&tui, id);
+
     let [center, conversation] = wide_styles.as_slice() else {
         panic!("expected both wide focus states");
     };
@@ -1819,8 +2281,6 @@ async fn grouping_header_fits_directory_and_a_custom_chord_in_the_dock() {
 
 #[tokio::test]
 async fn search_sort_tab_respects_configured_list_bindings_and_rename() {
-    use crate::app::agents_overview_discovery::HistorySort;
-
     let mut app = make_test_app().await;
     let id = ThreadId::from_u128(/*value*/ 101);
     let thread = overview_thread(
@@ -1845,7 +2305,11 @@ async fn search_sort_tab_respects_configured_list_bindings_and_rename() {
     assert!(!search.contains("x open"), "{search}");
     view.handle_key_event(KeyCode::Tab.into());
     assert_eq!(
-        app.agents_overview.view_state.lock().unwrap().search_sort,
+        app.agents_overview
+            .view_state
+            .lock()
+            .unwrap()
+            .effective_search_sort(),
         HistorySort::Updated
     );
     assert!(!screen(&view, /*width*/ 88, /*height*/ 16).contains("Tab sort"));
@@ -1864,7 +2328,42 @@ async fn search_sort_tab_respects_configured_list_bindings_and_rename() {
     );
     view.handle_key_event(KeyCode::Tab.into());
     assert_eq!(
-        app.agents_overview.view_state.lock().unwrap().search_sort,
+        app.agents_overview
+            .view_state
+            .lock()
+            .unwrap()
+            .effective_search_sort(),
         HistorySort::Updated
     );
+}
+
+#[tokio::test]
+async fn chord_cancellation_reaches_docked_rename() {
+    let mut app = make_test_app().await;
+    app.chat_widget.toggle_vim_mode_and_notify();
+    let mut view = app.agents_overview_view(
+        vec![overview_thread(
+            ThreadId::new(),
+            /*parent_thread_id*/ None,
+            "one two three",
+            ThreadStatus::Idle,
+        )],
+        /*selected_thread_id*/ None,
+    );
+    for key in [
+        KeyCode::Char('r'),
+        KeyCode::Esc,
+        KeyCode::Char('0'),
+        KeyCode::Char('2'),
+    ] {
+        view.handle_key_event(key.into());
+    }
+    app.agents_overview.workspace.view = Some(view);
+    app.agents_overview.workspace.focus_center();
+    app.cancel_focused_vim_count();
+    let view = app.agents_overview.workspace.view.as_mut().unwrap();
+    for ch in ['d', 'w'] {
+        view.handle_key_event(KeyCode::Char(ch).into());
+    }
+    assert!(screen(view, /*width*/ 88, /*height*/ 16).contains("Rename › two three"));
 }

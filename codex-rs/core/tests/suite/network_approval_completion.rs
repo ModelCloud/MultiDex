@@ -1,4 +1,4 @@
-//! Exercises remote network launch policy and approval cleanup at process exit.
+//! Exercises remote command hooks, network approval cleanup, and interruption.
 
 use super::accept_initialized_exec_server;
 use super::read_exec_server_json;
@@ -10,9 +10,12 @@ use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use codex_config::test_support::CloudConfigBundleFixture;
 use codex_core::TurnInputRequest;
 use codex_exec_server::ExecParams;
+use codex_exec_server::WriteParams;
 use codex_extension_api::ExtensionData;
 use codex_extension_api::ExtensionFuture;
 use codex_extension_api::ExtensionRegistryBuilder;
+use codex_extension_api::ToolCallOutcome;
+use codex_extension_api::ToolCallSource;
 use codex_extension_api::ToolFinishInput;
 use codex_extension_api::ToolLifecycleContributor;
 use codex_extension_api::ToolLifecycleFuture;
@@ -40,6 +43,7 @@ use core_test_support::responses::ev_exec_command_call_with_args;
 use core_test_support::responses::ev_function_call;
 use core_test_support::responses::mount_response_handler;
 use core_test_support::responses::mount_response_once_match;
+use core_test_support::responses::mount_sse_once;
 use core_test_support::responses::mount_sse_once_match;
 use core_test_support::responses::sse;
 use core_test_support::responses::sse_response;
@@ -395,6 +399,66 @@ mode = "full"
     Ok(())
 }
 
+#[test_case(8, 1; "8 MiB takes one write")]
+#[test_case(11, 2; "11 MiB takes two writes")]
+#[tokio::test]
+async fn environment_hook_input_writes(prompt_mib: usize, expected_writes: usize) -> Result<()> {
+    let server = start_mock_server().await;
+    mount_sse_once(&server, sse(vec![ev_completed("done")])).await;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("ws://{}", listener.local_addr()?);
+    // A write boundary can fall in the middle of a UTF-8 character.
+    let text = "🦀";
+    let prompt = text.repeat(prompt_mib * 1024 * 1024 / text.len());
+    let turn = async {
+        let test = test_codex()
+            .with_exec_server_url(url)
+            .build(&server)
+            .await?;
+        let selection = test
+            .codex
+            .environment_selections()
+            .await
+            .pop()
+            .context("remote environment")?;
+        let mut config = environment_config_for_selection(&test.config, &selection);
+        config.environment_hooks = serde_json::from_value(json!({
+            "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "exit 0"}]}],
+        }))?;
+        test.codex.environment_ready(&selection, config).await?;
+        test.submit_text_turn(&prompt).await
+    };
+
+    let mut writes = Vec::new();
+    let executor = async {
+        let mut websocket = accept_initialized_exec_server(listener).await;
+        accept_process_start(&mut websocket).await;
+        loop {
+            let mut request = read_exec_server_json(&mut websocket, STARTUP_TIMEOUT).await;
+            respond_to_setup_or_hook_request(&mut websocket, &request).await;
+            if request["method"] == "process/write" {
+                let params: WriteParams = serde_json::from_value(request["params"].take())?;
+                writes.push(params.chunk.into_inner());
+            }
+        }
+    };
+    tokio::select! {
+        result = turn => result?,
+        result = executor => return result,
+    }
+
+    assert_eq!(writes.len(), expected_writes);
+    assert!(writes.iter().all(|chunk| chunk.len() <= 10 * 1024 * 1024));
+    let input = writes.concat();
+    assert!(input.ends_with(b"\n"));
+    let payload: Value = serde_json::from_slice(&input)?;
+    assert!(
+        payload["prompt"] == prompt,
+        "hook should receive the entire prompt"
+    );
+    Ok(())
+}
+
 async fn accept_process_start(websocket: &mut WebSocketStream<TcpStream>) -> ExecParams {
     loop {
         let mut request = read_exec_server_json(websocket, STARTUP_TIMEOUT).await;
@@ -459,10 +523,12 @@ async fn respond_to_setup_or_hook_request(
 
 #[derive(Default)]
 struct HistoryGate {
+    prompt_pending: Notify,
     recording: Notify,
     decline: tokio_util::sync::CancellationToken,
     release: tokio_util::sync::CancellationToken,
     finished: Notify,
+    stdin_finished: tokio::sync::watch::Sender<Option<(ToolCallOutcome, ToolCallSource)>>,
 }
 
 impl ToolLifecycleContributor for HistoryGate {
@@ -470,6 +536,9 @@ impl ToolLifecycleContributor for HistoryGate {
         Box::pin(async move {
             if input.call_id == "interrupted-startup" {
                 self.finished.notify_one();
+            } else if input.tool_name.name == "write_stdin" {
+                self.stdin_finished
+                    .send_replace(Some((input.outcome, input.source)));
             }
         })
     }
@@ -495,23 +564,215 @@ impl TurnLifecycleContributor for HistoryGate {
     }
 }
 
+#[test_case(false; "direct")]
+#[test_case(true; "code_mode")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancel_during_stdin_review_preserves_the_terminal(code_mode: bool) -> Result<()> {
+    use codex_features::Feature;
+    use core_test_support::fs_wait::wait_for_path_exists;
+    use core_test_support::responses::ev_custom_tool_call;
+    use core_test_support::responses::mount_sse_sequence;
+
+    core_test_support::skip_if_host_windows!(Ok(()));
+    core_test_support::skip_if_no_network!(Ok(()));
+    core_test_support::skip_if_sandbox!(Ok(()));
+    let gate = Arc::new(HistoryGate::default());
+    let mut stdin_finished = gate.stdin_finished.subscribe();
+    let mut extensions = ExtensionRegistryBuilder::new();
+    extensions.turn_lifecycle_contributor(gate.clone());
+    extensions.tool_lifecycle_contributor(gate.clone());
+    let server = start_mock_server().await;
+    let hook = TcpListener::bind("127.0.0.1:0").await?;
+    let port = hook.local_addr()?.port();
+    let test = test_codex()
+        .with_extensions(Arc::new(extensions.build()))
+        .with_history_mode(ThreadHistoryMode::Paginated)
+        .with_pre_build_hook(move |home| {
+            let command = format!(
+                r#"python3 -c 'import socket, sys
+sys.stdin.read()
+with socket.create_connection(("127.0.0.1", {port})) as gate:
+    print(gate.makefile().read())'"#
+            );
+            let hooks = json!({"PermissionRequest": [{
+                "matcher": "^write_stdin$",
+                "hooks": [{"type": "command", "command": command}],
+            }]});
+            fs::write(home.join("hooks.json"), json!({"hooks": hooks}).to_string())
+                .expect("install stdin permission hook");
+        })
+        .with_config(move |config| {
+            core_test_support::hooks::trust_discovered_hooks(config);
+            config.approvals_reviewer = ApprovalsReviewer::User;
+            if code_mode {
+                config
+                    .features
+                    .enable(Feature::CodeMode)
+                    .expect("enable Code Mode");
+                // Keep the callback live after the originating turn is cancelled.
+                config
+                    .features
+                    .disable(Feature::CodeModeInterrupt)
+                    .expect("disable cell interruption");
+            }
+        })
+        // The permission hook connects to the test's loopback listener.
+        .build(&server)
+        .await?;
+
+    // Publish the first line atomically, even if history is still blocked.
+    let terminal = ev_exec_command_call_with_args(
+        "shell",
+        &json!({
+            "cmd": r#"read -r line && echo "$line" > first.tmp && mv first.tmp first-line"#,
+            "tty": true,
+            "yield_time_ms": 250,
+        }),
+    );
+    let stdin = |chars: &str| {
+        json!({"session_id": 1000, "chars": chars, "yield_time_ms": 5000}).to_string()
+    };
+    let stale = stdin("stale\n");
+    let mut responses = vec![
+        sse(vec![terminal, ev_completed("open")]),
+        sse(vec![ev_completed("opened")]),
+    ];
+    let mut batch = Vec::new();
+    if code_mode {
+        // Let exec yield its exclusive dispatch lock before the sibling can ask for approval.
+        responses.push(sse(vec![
+            ev_custom_tool_call(
+                "nested",
+                "exec",
+                &format!("yield_control(); await tools.write_stdin({stale});"),
+            ),
+            ev_completed("yielded"),
+        ]));
+    } else {
+        batch.push(ev_function_call("write", "write_stdin", &stale));
+    }
+    batch.push(ev_exec_command_call_with_args(
+        "prompt",
+        &json!({
+            "cmd": "echo pending",
+            "sandbox_permissions": "require_escalated",
+            "justification": "Run outside the sandbox?",
+        }),
+    ));
+    batch.push(ev_assistant_message("third", "Commands submitted."));
+    batch.push(ev_completed("batch"));
+    responses.push(sse(batch));
+    mount_sse_sequence(&server, responses).await;
+
+    test.submit_turn("open a terminal").await?;
+    // Narrow the next turn's permissions so writing to the existing terminal needs approval.
+    test.codex
+        .start_or_steer_turn(
+            TurnInputRequest::user_input(vec![UserInput::Text {
+                text: "send input".into(),
+                text_elements: Vec::new(),
+            }])
+            .with_thread_settings(ThreadSettingsOverrides {
+                approval_policy: Some(AskForApproval::OnRequest),
+                permission_profile: Some(PermissionProfile::workspace_write()),
+                ..Default::default()
+            }),
+        )
+        .await?;
+    let prompt = wait_for_event_match(&test.codex, |event| match event {
+        EventMsg::ExecApprovalRequest(prompt) if prompt.starts_command() => Some(prompt.clone()),
+        _ => None,
+    })
+    .await;
+    let (mut hook, _) = timeout(STARTUP_TIMEOUT, hook.accept())
+        .await
+        .context("stdin permission hook did not start")??;
+    // Hold the collector so it cannot drop the pending write before the hook returns.
+    timeout(STARTUP_TIMEOUT, gate.recording.notified()).await?;
+    test.codex
+        .submit(Op::ExecApproval {
+            id: prompt.effective_approval_id(),
+            turn_id: Some(prompt.turn_id),
+            decision: ReviewDecision::Abort,
+        })
+        .await?;
+    timeout(STARTUP_TIMEOUT, gate.decline.cancelled()).await?;
+    let allow = json!({"hookSpecificOutput": {
+        "hookEventName": "PermissionRequest",
+        "decision": {"behavior": "allow"},
+    }});
+    hook.write_all(allow.to_string().as_bytes()).await?;
+    hook.shutdown().await?;
+    let first_line = wait_for_path_exists(test.workspace_path("first-line"), STARTUP_TIMEOUT);
+    tokio::pin!(first_line);
+    tokio::select! {
+        result = stdin_finished.changed() => result?,
+        path = &mut first_line => anyhow::bail!("terminal received cancelled input: {}", fs::read_to_string(path?)?),
+    }
+    gate.release.cancel();
+    wait_for_event(&test.codex, |event| {
+        matches!(event, EventMsg::TurnAborted(_))
+    })
+    .await;
+    let (outcome, source) = stdin_finished
+        .borrow()
+        .clone()
+        .context("missing stdin outcome")?;
+    assert_eq!(outcome, ToolCallOutcome::Aborted);
+
+    let mut retry = Vec::new();
+    if code_mode {
+        let ToolCallSource::CodeMode { cell_id, .. } = source else {
+            anyhow::bail!("expected a nested stdin call");
+        };
+        retry.push(ev_function_call(
+            "observe",
+            "wait",
+            &json!({"cell_id": cell_id}).to_string(),
+        ));
+    }
+    retry.push(ev_function_call("retry", "write_stdin", &stdin("fresh\n")));
+    retry.push(ev_completed("retry"));
+    let mock = mount_sse_sequence(&server, vec![sse(retry), sse(vec![ev_completed("done")])]).await;
+    test.submit_turn("use the same terminal").await?;
+    assert_eq!(fs::read_to_string(first_line.await?)?, "fresh\n");
+    if code_mode {
+        let output = mock
+            .last_request()
+            .context("missing wait result")?
+            .function_call_output("observe");
+        assert!(
+            output["output"][1]["text"]
+                .as_str()
+                .is_some_and(|text| text.starts_with("Script error:\naborted by user")),
+            "{output}"
+        );
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum BlockedLookup {
     Metrics,
     Attribution,
+    AttributionAfterExit,
 }
 
 #[test_case(AskForApproval::Never, BlockedLookup::Attribution; "resumable")]
 #[test_case(AskForApproval::UnlessTrusted, BlockedLookup::Attribution; "approved_one_shot")]
 #[test_case(AskForApproval::OnRequest, BlockedLookup::Attribution; "cancel_while_recording_third_item")]
 #[test_case(AskForApproval::OnRequest, BlockedLookup::Metrics; "cancel_during_metrics_setup")]
+#[test_case(AskForApproval::OnRequest, BlockedLookup::AttributionAfterExit; "cancel_approval_after_sibling_exit")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn interrupt_during_exec_startup_stops_unregistered_command(
     approval_policy: AskForApproval,
     lookup: BlockedLookup,
 ) -> Result<()> {
+    let exited = lookup == BlockedLookup::AttributionAfterExit;
     let requirements = if approval_policy == AskForApproval::UnlessTrusted {
         "[features]\nunified_exec = false\nshell_tool = true\n"
+    } else if exited {
+        "[features]\nunified_exec = true\n"
     } else {
         ""
     };
@@ -565,6 +826,7 @@ async fn interrupt_during_exec_startup_stops_unregistered_command(
                 let request = tokio::select! {
                     request = read_exec_server_json(&mut websocket, STARTUP_TIMEOUT) => request,
                     _ = executor_gate.finished.notified(), if before_launch => return websocket,
+                    _ = executor_gate.decline.cancelled(), if exited => return websocket,
                 };
                 match request["method"].as_str() {
                     Some("environment/info") => {
@@ -597,6 +859,20 @@ async fn interrupt_during_exec_startup_stops_unregistered_command(
                             }),
                         )
                         .await;
+                        if exited {
+                            // Queue the full transcript before returning the handle.
+                            for message in [
+                                json!({"method": "process/exited", "params": {
+                                    "processId": params.process_id, "seq": 2,
+                                    "exitCode": 0, "sandboxDenied": false
+                                }}),
+                                json!({"method": "process/closed", "params": {
+                                    "processId": params.process_id, "seq": 3
+                                }}),
+                            ] {
+                                send_exec_server_json(&mut websocket, message).await;
+                            }
+                        }
                         send_exec_server_json(
                             &mut websocket,
                             json!({
@@ -618,13 +894,16 @@ async fn interrupt_during_exec_startup_stops_unregistered_command(
                             .expect("one blocked lookup")
                             .send(())
                             .expect("notify test of blocked lookup");
-                        if before_launch {
+                        if exited {
+                            executor_gate.prompt_pending.notified().await;
+                            respond_to_setup_or_hook_request(&mut websocket, &request).await;
+                        } else if before_launch {
                             // Let metrics setup finish after cancellation. The handler must
                             // return before the history gate opens, without sending process/start.
                             executor_gate.decline.cancelled().await;
                             respond_to_setup_or_hook_request(&mut websocket, &request).await;
                         }
-                        // Leave post-launch attribution pending through shutdown.
+                        // Otherwise leave post-launch attribution pending through shutdown.
                     }
                     Some("process/read") => {
                         send_exec_server_json(
@@ -710,7 +989,8 @@ async fn interrupt_during_exec_startup_stops_unregistered_command(
             }),
         )
         .await?;
-    let decide = async |decision: ReviewDecision| {
+    let mut started_process_id = None;
+    let mut decide = async |decision: ReviewDecision| {
         let approval = wait_for_event_match(&test.codex, |event| match event {
             EventMsg::ExecApprovalRequest(prompt) if prompt.starts_command() => {
                 Some(Op::ExecApproval {
@@ -722,6 +1002,19 @@ async fn interrupt_during_exec_startup_stops_unregistered_command(
             _ => None,
         })
         .await;
+        if exited {
+            // Let the sibling finish while the approval pauses result delivery.
+            gate.prompt_pending.notify_one();
+            started_process_id = wait_for_event_match(&test.codex, |event| match event {
+                EventMsg::ExecCommandBegin(begin) if begin.call_id == call_id => {
+                    Some(begin.process_id.clone())
+                }
+                _ => None,
+            })
+            .await;
+            assert!(started_process_id.is_some());
+            assert!(test.codex.list_background_terminals().await.is_empty());
+        }
         test.codex.submit(approval).await
     };
     if approval_policy == AskForApproval::UnlessTrusted {
@@ -747,7 +1040,8 @@ async fn interrupt_during_exec_startup_stops_unregistered_command(
         .await
         .context("the sibling did not stop before history was released")??;
     gate.release.cancel();
-    if cancel_sibling {
+    // An exited sibling can complete without a raw tool result when the turn aborts.
+    if cancel_sibling && !exited {
         let output = wait_for_event_match(&test.codex, |event| match event {
             EventMsg::RawResponseItem(raw) => match &raw.item {
                 ResponseItem::FunctionCallOutput {
@@ -784,6 +1078,9 @@ async fn interrupt_during_exec_startup_stops_unregistered_command(
                     ..
                 } => match &event.item {
                     TurnItem::CommandExecution(command) if command.id == call_id => {
+                        if exited {
+                            assert_eq!(command.process_id, started_process_id);
+                        }
                         Some((&command.status, command.aggregated_output.as_deref()))
                     }
                     _ => None,
@@ -793,6 +1090,11 @@ async fn interrupt_during_exec_startup_stops_unregistered_command(
             .collect::<Vec<_>>();
         if before_launch {
             assert!(commands.is_empty(), "{commands:?}");
+        } else if exited {
+            assert_eq!(
+                commands,
+                [(&CommandExecutionStatus::Completed, Some(stdout))]
+            );
         } else {
             assert_eq!(commands, [(&CommandExecutionStatus::Failed, Some(stdout))]);
         }

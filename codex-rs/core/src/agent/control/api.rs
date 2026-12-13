@@ -183,6 +183,13 @@ impl AgentControl for LocalAgentControl {
                         start_options.parent_turn_id = None;
                     }
                     let kind = match mode {
+                        MessageDeliveryMode::WakeWorker
+                            if communication.author.as_str().rsplit_once('/').is_some_and(
+                                |(parent, _)| parent == communication.recipient.as_str(),
+                            ) =>
+                        {
+                            AgentCommunicationKind::ParentMessage
+                        }
                         MessageDeliveryMode::QueueOnly | MessageDeliveryMode::WakeWorker => {
                             AgentCommunicationKind::Message
                         }
@@ -257,7 +264,7 @@ impl AgentControl for LocalAgentControl {
                     Ok(snapshot)
                 }
                 MultiAgentVersion::V2 | MultiAgentVersion::V3 => {
-                    self.interrupt_spawned_agent(caller, target).await
+                    self.interrupt_spawned_agent(caller, target, version).await
                 }
             }
         })
@@ -341,9 +348,10 @@ impl AgentControl for LocalAgentControl {
     fn turn_finished<'a>(
         &'a self,
         outcome: AgentTurnOutcome,
+        version: MultiAgentVersion,
         trace: &'a ThreadTraceContext,
     ) -> BoxFuture<'a, ()> {
-        Box::pin(self.notify_parent_of_terminal_turn(outcome, trace))
+        Box::pin(self.notify_parent_of_terminal_turn(outcome, version, trace))
     }
 
     fn service_tier(&self) -> Option<String> {
@@ -410,17 +418,18 @@ impl LocalAgentControl {
         let mut overrides = overrides;
         self.validate_thread_settings_overrides(&state, caller, target, &mut overrides)
             .await?;
-        if state.get_thread(target).await.is_ok() {
+        if let Ok(thread) = state.get_thread(target).await {
             let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
             state
-                .send_op(
-                    target,
+                .send_pinned_op(
+                    &thread,
                     codex_protocol::protocol::Op::ThreadSettings {
                         thread_settings: overrides,
                         reply: Some(reply_tx),
                     },
                     /*parent_turn_id*/ None,
                     /*root_turn_id*/ None,
+                    /*residency_guard*/ None,
                     /*message_delivery*/ None,
                 )
                 .await?;

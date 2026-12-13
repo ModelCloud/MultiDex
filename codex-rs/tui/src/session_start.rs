@@ -2,7 +2,6 @@
 //! Retries preserve the launch-resolved local presentation settings from the first attempt.
 
 use crate::app::AppExitInfo;
-use crate::app::ExitReason;
 use crate::app_server_session::AppServerSession;
 use crate::app_server_session::AppServerStartedThread;
 use crate::app_server_session::ForkPermissionMode;
@@ -122,15 +121,7 @@ pub(crate) async fn cancel_session_start(app_server: AppServerSession) -> AppExi
     if let Err(err) = app_server.shutdown().await {
         tracing::warn!("app-server shutdown failed: {err}");
     }
-    AppExitInfo {
-        token_usage: Default::default(),
-        thread_id: None,
-        resume_hint: None,
-        archive_warnings: Vec::new(),
-        disconnect_info: None,
-        update_action: None,
-        exit_reason: ExitReason::UserRequested,
-    }
+    AppExitInfo::default()
 }
 
 fn session_start_error(
@@ -150,6 +141,13 @@ pub(crate) fn is_archived_session_error(
     err: &color_eyre::Report,
     thread_id: codex_protocol::ThreadId,
 ) -> bool {
+    if let Some(codex_app_server_client::TypedRequestError::Server { source, .. }) =
+        err.downcast_ref()
+        && let Some(data) = &source.data
+        && data["errorType"] == "thread_archived"
+    {
+        return data["threadId"] == thread_id.to_string();
+    }
     let prefix = format!("session {thread_id} is archived. ");
     archived_session_guidance(err).is_some_and(|message| message.starts_with(&prefix))
 }
