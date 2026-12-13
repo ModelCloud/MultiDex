@@ -314,6 +314,24 @@ pub fn is_bundled_openai_model(model: &str) -> bool {
         .is_ok_and(|catalog| catalog.models.iter().any(|info| info.slug == model))
 }
 
+/// Bundled OpenAI rows whose access is decided per ChatGPT account.
+///
+/// The bundled catalog ships these so an entitled account can select them
+/// before discovery finishes, but the fallback must never advertise them: the
+/// official endpoint rejects an unentitled account with
+/// `The '<model>' model is not supported when using Codex with a ChatGPT
+/// account.` Only the account's live catalog proves access, so these rows are
+/// listed from a provider snapshot and hidden from the bundled fallback.
+///
+/// Keep this list to account-gated trials. A generally available model belongs
+/// in the bundled catalog for every account.
+pub const ACCOUNT_GATED_OPENAI_MODELS: &[&str] = &["gpt-6.3-astra"];
+
+/// Whether a bundled OpenAI row requires a live catalog to prove access.
+pub fn is_account_gated_openai_model(slug: &str) -> bool {
+    ACCOUNT_GATED_OPENAI_MODELS.contains(&slug)
+}
+
 /// Metadata for the MultiDex provider's bundled DeepSeek endpoint.
 ///
 /// This is intentionally part of MultiDex rather than a `model_catalog_json`
@@ -329,7 +347,8 @@ fn multidex_dsv41_flash_model_info() -> ModelInfo {
         // The on-box endpoint is the cheapest, lowest-latency arm, so a
         // lighter default keeps interactive turns snappy. Hosted providers
         // keep High; a session's explicit effort always wins over this.
-        /*default_reasoning_level*/ ReasoningEffort::Low,
+        /*default_reasoning_level*/
+        ReasoningEffort::Low,
         /*supports_reasoning_summary_parameter*/ false,
         /*default_reasoning_summary*/ ReasoningSummary::None,
         /*priority*/ 0,

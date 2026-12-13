@@ -1084,10 +1084,7 @@ impl OpenAiModelsManager {
                 })
                 .collect(),
         );
-        SelectedCatalog {
-            selection,
-            models,
-        }
+        SelectedCatalog { selection, models }
     }
 
     async fn refresh_if_new_etag(&self, etag: String, http_client_factory: HttpClientFactory) {
@@ -1553,6 +1550,11 @@ fn load_remote_models_from_file() -> Result<Vec<ModelInfo>, std::io::Error> {
     Ok(crate::bundled_models_response()?
         .models
         .into_iter()
+        // The bundled list is the picker's fallback, not proof of access.
+        // Account-gated trials stay out of it and arrive only from a fetched
+        // provider catalog; `bundled_models_response` keeps them for provider
+        // routing (`is_bundled_openai_model`).
+        .filter(|model| !model_info::is_account_gated_openai_model(&model.slug))
         .map(model_info::prefer_high_reasoning_default)
         .collect())
 }

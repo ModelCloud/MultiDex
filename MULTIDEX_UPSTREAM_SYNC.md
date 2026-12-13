@@ -55,3 +55,10 @@ stream interruption, and compaction tests before publishing a sync.
   they retry at a fixed delay without consuming `stream_max_retries`, and
   upstream's `websocket_overload_retries_only_while_it_has_retry_after` test was
   dropped accordingly. MultiDex keeps `websocket_overload_retries_until_recovery`.
+- Account-gated OpenAI trials (`ACCOUNT_GATED_OPENAI_MODELS`, currently
+  `gpt-6.3-astra`) are never advertised from the bundled fallback. The bundled
+  list is the shared picker's fallback, and an unentitled ChatGPT account fails
+  every request with `The '<model>' model is not supported when using Codex
+  with a ChatGPT account.` Those rows appear only when the account's fetched
+  catalog lists them. `bundled_models_response` still contains them so
+  `is_bundled_openai_model` keeps provider routing correct.

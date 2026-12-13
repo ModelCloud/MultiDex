@@ -579,6 +579,54 @@ async fn shared_picker_prefers_high_for_bundled_openai_but_not_custom_provider_m
 }
 
 #[tokio::test]
+async fn bundled_fallback_hides_account_gated_trial_models() {
+    let endpoint = TestModelsEndpoint::new(Vec::new());
+    let manager = OpenAiModelsManager::new_without_cache(
+        endpoint,
+        Some(AuthManager::from_auth_for_testing(
+            CodexAuth::create_dummy_chatgpt_auth_for_testing(),
+        )),
+    );
+
+    // No provider snapshot yet, so the picker falls back to bundled rows.
+    let bundled = manager
+        .list_models(RefreshStrategy::InMemory, DEFAULT_HTTP_CLIENT_FACTORY)
+        .await;
+    assert!(
+        !bundled.iter().any(|model| model.model == "gpt-6.3-astra"),
+        "a ChatGPT trial model must not be advertised from the bundled fallback"
+    );
+    assert!(
+        bundled.iter().any(|model| model.model == "gpt-6.2-astra"),
+        "generally available bundled rows stay visible"
+    );
+}
+
+#[tokio::test]
+async fn provider_snapshot_keeps_account_gated_trial_models() {
+    let trial = remote_model("gpt-6.3-astra", "GPT-6.3 Astra", 0);
+    let endpoint = TestModelsEndpoint::new(vec![vec![trial]]);
+    let manager = OpenAiModelsManager::new_without_cache(
+        endpoint,
+        Some(AuthManager::from_auth_for_testing(
+            CodexAuth::create_dummy_chatgpt_auth_for_testing(),
+        )),
+    );
+
+    // The live catalog proves access, so the row is advertised to this account.
+    manager
+        .list_models(RefreshStrategy::Online, DEFAULT_HTTP_CLIENT_FACTORY)
+        .await;
+    let models = manager
+        .list_models(RefreshStrategy::InMemory, DEFAULT_HTTP_CLIENT_FACTORY)
+        .await;
+    assert!(
+        models.iter().any(|model| model.model == "gpt-6.3-astra"),
+        "an account whose catalog advertises the trial keeps it"
+    );
+}
+
+#[tokio::test]
 async fn explicit_provider_catalog_keeps_its_own_effort_default() {
     let mut model = remote_model("provider-model", "Provider", 0);
     model

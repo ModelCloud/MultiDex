@@ -9354,7 +9354,7 @@ pub(super) async fn make_test_app_with_channels() -> (
             windows_sandbox: WindowsSandboxState::default(),
             threads: Default::default(),
             background_voice: None,
-                cloud_title_shutdown: Default::default(),
+            cloud_title_shutdown: Default::default(),
             backend_registry: Default::default(),
             agents_overview: Default::default(),
             saved_openings: Default::default(),
