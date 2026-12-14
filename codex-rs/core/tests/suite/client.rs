@@ -4661,7 +4661,7 @@ async fn incomplete_response_is_terminal(
         None
     };
     let model = if multidex {
-        "DS v4.1 Flash 1017"
+        "DS v4.1 Flash 1214"
     } else {
         "gpt-5.4"
     };

@@ -28,7 +28,8 @@ pub const BASE_INSTRUCTIONS: &str = include_str!("../prompt.md");
 /// Flash is served with this prompt instead of the Codex one.
 pub const DEEPSEEK_INSTRUCTIONS: &str = include_str!("../deepseek_prompt.md");
 const PERSONALITY_SECTION_HEADER: &str = "# Personality";
-const MULTIDEX_DSV41_FLASH: &str = "DS v4.1 Flash 1017";
+use codex_protocol::openai_models::LOCAL_DEEPSEEK_FLASH_MODEL_ID as MULTIDEX_DSV41_FLASH;
+use codex_protocol::openai_models::PREVIOUS_LOCAL_DEEPSEEK_FLASH_MODEL_ID;
 /// The same DS v4.1 Flash model routed through OpenRouter's aggregate API.
 const OPENROUTER_DSV41_FLASH: &str = "deepseek/deepseek-v4.1-flash-1017";
 const WAFER_DSV41_FLASH: &str = "DeepSeek-V4.1-Flash-1017";
@@ -205,7 +206,10 @@ fn is_h1_heading(line: &str) -> bool {
 
 /// Build a minimal fallback model descriptor for missing/unknown slugs.
 pub fn model_info_from_slug(slug: &str) -> ModelInfo {
-    if slug == MULTIDEX_DSV41_FLASH {
+    if matches!(
+        slug,
+        MULTIDEX_DSV41_FLASH | PREVIOUS_LOCAL_DEEPSEEK_FLASH_MODEL_ID
+    ) {
         return apply_multidex_runtime_capabilities(multidex_dsv41_flash_model_info());
     }
     if slug == OPENROUTER_DSV41_FLASH {
@@ -343,12 +347,9 @@ fn multidex_dsv41_flash_model_info() -> ModelInfo {
     dsv41_flash_model_info(
         MULTIDEX_DSV41_FLASH,
         "DeepSeek v4.1 Flash (Local)",
-        "DeepSeek v4.1 Flash 1017 served by the local endpoint.",
-        // The on-box endpoint is the cheapest, lowest-latency arm, so a
-        // lighter default keeps interactive turns snappy. Hosted providers
-        // keep High; a session's explicit effort always wins over this.
+        "DeepSeek v4.1 Flash 1214 served by the local endpoint.",
         /*default_reasoning_level*/
-        ReasoningEffort::Low,
+        ReasoningEffort::Max,
         /*supports_reasoning_summary_parameter*/ false,
         /*default_reasoning_summary*/ ReasoningSummary::None,
         /*priority*/ 0,
@@ -360,7 +361,7 @@ fn openrouter_dsv41_flash_model_info() -> ModelInfo {
     dsv41_flash_model_info(
         OPENROUTER_DSV41_FLASH,
         "DeepSeek v4.1 Flash (OpenRouter)",
-        "DS v4.1 Flash 1017 coding model served through OpenRouter.",
+        "DeepSeek v4.1 Flash 1017 coding model served through OpenRouter.",
         /*default_reasoning_level*/ ReasoningEffort::High,
         // OpenRouter normalizes reasoning into a distinct stream rather than
         // mirroring raw thinking text, so the summary parameter is safe.

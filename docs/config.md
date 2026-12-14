@@ -44,7 +44,7 @@ The bundled catalog already includes `deepseek/deepseek-v4.1-flash-1017`
 models served through OpenRouter work without a remote model catalog.
 
 Selecting this slug chooses the built-in `openrouter` provider at startup or
-during a live model switch. Selecting `DS v4.1 Flash 1017` chooses the local
+during a live model switch. Selecting `DS v4.1 Flash 1214` chooses the local
 provider; selecting a bundled OpenAI model from OpenRouter returns to OpenAI.
 Managed provider restrictions still apply.
 
@@ -100,13 +100,14 @@ Provider-specific wire IDs remain distinct:
 
 | Provider   | Speed   | Wire model ID                           |
 | ---------- | ------- | --------------------------------------- |
-| Local      | Regular | `DS v4.1 Flash 1017`                    |
+| Local      | Regular | `DS v4.1 Flash 1214`                    |
 | OpenRouter | Regular | `deepseek/deepseek-v4.1-flash-1017`     |
 | Lithos     | Regular | `deepseek-ai/DeepSeek-V4.1-Flash`       |
 | Lithos     | Fast    | `deepseek-ai/DeepSeek-V4.1-Flash-fast`  |
 | Lithos     | Ultra   | `deepseek-ai/DeepSeek-V4.1-Flash-ultra` |
 
-All entries select the 1017 revision. Lithos's IDs omit the revision suffix;
+Local serves revision 1214 and defaults to Max reasoning. OpenRouter still
+selects 1017. Lithos's IDs omit the revision suffix;
 do not invent an extra suffix in API requests. Reasoning is `off`, `low`,
 `high`, or `max`; `off` maps to Lithos's `none` value. Regular is the default
 serving variant; faster variants require an explicit model selection.

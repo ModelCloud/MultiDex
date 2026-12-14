@@ -1222,7 +1222,7 @@ async fn qb_model_selects_multidex_without_changing_official_model_routing() -> 
 {
     let cfg = toml::from_str::<ConfigToml>(
         r#"
-model = "DS v4.1 Flash 1017"
+model = "DS v4.1 Flash 1214"
 model_provider = "omnigent-multidex-test"
 
 [model_providers.multidex]
@@ -1358,7 +1358,7 @@ async fn endpoint_model_selects_its_provider_and_preserves_other_routes() -> std
             "lithos",
         ),
         ("gpt-5.6-sol", "lithos", "openai"),
-        ("DS v4.1 Flash 1017", "lithos", "multidex"),
+        ("DS v4.1 Flash 1214", "lithos", "multidex"),
         ("deepseek/deepseek-v4.1-flash-1017", "openai", "openrouter"),
         (
             "deepseek/deepseek-v4.1-flash-1017",
@@ -1367,7 +1367,7 @@ async fn endpoint_model_selects_its_provider_and_preserves_other_routes() -> std
         ),
         ("gpt-5.6-sol", "openrouter", "openai"),
         ("another-vendor/model", "openrouter", "openrouter"),
-        ("DS v4.1 Flash 1017", "openrouter", "multidex"),
+        ("DS v4.1 Flash 1214", "openrouter", "multidex"),
         (
             "deepinfra/deepseek-v4.1-flash-1017-flex",
             "openai",
@@ -14899,7 +14899,7 @@ fn sqlite_home_env_conflict_reports_an_override() -> std::io::Result<()> {
 async fn startup_catalog_exposes_multidex_endpoint_models() -> std::io::Result<()> {
     let cfg = toml::from_str::<ConfigToml>(
         r#"
-model = "DS v4.1 Flash 1017"
+model = "DS v4.1 Flash 1214"
 model_provider = "multidex"
 
 [model_providers.multidex]
@@ -14942,7 +14942,7 @@ base_url = "http://127.0.0.1:2120/v1"
         .await;
     let slugs: Vec<String> = presets.into_iter().map(|preset| preset.model).collect();
     assert!(
-        slugs.iter().any(|slug| slug == "DS v4.1 Flash 1017"),
+        slugs.iter().any(|slug| slug == "DS v4.1 Flash 1214"),
         "startup catalog is missing the local DeepSeek model: {slugs:?}"
     );
     assert!(

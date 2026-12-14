@@ -69,7 +69,7 @@ async fn multi_provider_family_collapses_and_drills_into_variant_then_reasoning(
         events.try_recv(),
         Ok(AppEvent::OpenReasoningPopup { model }) => model
     );
-    assert_eq!(selected.model, "DS v4.1 Flash 1017");
+    assert_eq!(selected.model, "DS v4.1 Flash 1214");
     chat.open_reasoning_popup(selected);
     chat.handle_key_event(KeyCode::Esc.into());
 

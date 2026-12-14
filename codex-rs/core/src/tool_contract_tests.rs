@@ -8,7 +8,7 @@ use codex_tools::ToolSpec;
 use pretty_assertions::assert_eq;
 use std::sync::Arc;
 
-const MODEL: &str = "DS v4.1 Flash 1017";
+const MODEL: &str = "DS v4.1 Flash 1214";
 const WINDOW: &str = "thread:3";
 /// A thread a few turns in, where the tool block is followed by a short conversation.
 const SHORT: i64 = 4_000;

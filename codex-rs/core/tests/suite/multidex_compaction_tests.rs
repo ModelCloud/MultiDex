@@ -45,7 +45,7 @@ async fn multidex_post_turn_compaction_measures_history_progress(growing: bool) 
         .get_or_insert_with(Default::default)
         .remote_compaction = Some(codex_model_provider_info::RemoteCompactionSupport::Unsupported);
     let test = test_codex()
-        .with_model_info_override("DS v4.1 Flash 1017", |info| {
+        .with_model_info_override("DS v4.1 Flash 1214", |info| {
             info.context_window = Some(100_000);
             info.max_context_window = None;
         })
@@ -69,7 +69,7 @@ async fn multidex_post_turn_compaction_measures_history_progress(growing: bool) 
                 text_elements: vec![],
             }])
             .with_thread_settings(ThreadSettingsOverrides {
-                model: Some("DS v4.1 Flash 1017".to_string()),
+                model: Some("DS v4.1 Flash 1214".to_string()),
                 ..Default::default()
             }),
         )
@@ -155,7 +155,7 @@ async fn failed_multidex_compaction_allows_new_user_context() -> Result<()> {
         .get_or_insert_with(Default::default)
         .remote_compaction = Some(codex_model_provider_info::RemoteCompactionSupport::Unsupported);
     let test = test_codex()
-        .with_model_info_override("DS v4.1 Flash 1017", |info| {
+        .with_model_info_override("DS v4.1 Flash 1214", |info| {
             info.context_window = Some(100_000);
             info.max_context_window = None;
         })
@@ -181,7 +181,7 @@ async fn failed_multidex_compaction_allows_new_user_context() -> Result<()> {
                     text_elements: vec![],
                 }])
                 .with_thread_settings(ThreadSettingsOverrides {
-                    model: Some("DS v4.1 Flash 1017".to_string()),
+                    model: Some("DS v4.1 Flash 1214".to_string()),
                     ..Default::default()
                 }),
             )
@@ -256,7 +256,7 @@ async fn failed_multidex_compaction_retries_on_next_user_prompt() -> Result<()> 
         .get_or_insert_with(Default::default)
         .remote_compaction = Some(codex_model_provider_info::RemoteCompactionSupport::Unsupported);
     let test = test_codex()
-        .with_model_info_override("DS v4.1 Flash 1017", |info| {
+        .with_model_info_override("DS v4.1 Flash 1214", |info| {
             info.context_window = Some(200_000);
             info.max_context_window = None;
         })
@@ -286,7 +286,7 @@ async fn failed_multidex_compaction_retries_on_next_user_prompt() -> Result<()> 
                     text_elements: vec![],
                 }])
                 .with_thread_settings(ThreadSettingsOverrides {
-                    model: Some("DS v4.1 Flash 1017".to_string()),
+                    model: Some("DS v4.1 Flash 1214".to_string()),
                     ..Default::default()
                 }),
             )
@@ -342,15 +342,15 @@ enum ProviderSwitch {
 
 #[test_case::test_matrix(
     [
-        ("openai", "multidex", "gpt-5.5", "DS v4.1 Flash 1017"),
-        ("multidex", "openai", "DS v4.1 Flash 1017", "gpt-5.5"),
-        ("omnigent-multidex-test", "openai", "DS v4.1 Flash 1017", "gpt-5.5"),
-        ("custom", "multidex", "custom/old", "DS v4.1 Flash 1017"),
+        ("openai", "multidex", "gpt-5.5", "DS v4.1 Flash 1214"),
+        ("multidex", "openai", "DS v4.1 Flash 1214", "gpt-5.5"),
+        ("omnigent-multidex-test", "openai", "DS v4.1 Flash 1214", "gpt-5.5"),
+        ("custom", "multidex", "custom/old", "DS v4.1 Flash 1214"),
         ("openai", "custom", "gpt-5.5", "custom/next"),
         ("openai", "openrouter", "gpt-5.5", "deepseek/deepseek-v4.1-flash-1017"),
         ("openrouter", "openai", "deepseek/deepseek-v4.1-flash-1017", "gpt-5.5"),
-        ("multidex", "openrouter", "DS v4.1 Flash 1017", "deepseek/deepseek-v4.1-flash-1017"),
-        ("openrouter", "multidex", "deepseek/deepseek-v4.1-flash-1017", "DS v4.1 Flash 1017"),
+        ("multidex", "openrouter", "DS v4.1 Flash 1214", "deepseek/deepseek-v4.1-flash-1017"),
+        ("openrouter", "multidex", "deepseek/deepseek-v4.1-flash-1017", "DS v4.1 Flash 1214"),
     ],
     [ProviderSwitch::HashChange, ProviderSwitch::Downshift, ProviderSwitch::Upshift]
 )]
@@ -541,7 +541,7 @@ async fn previous_model_compaction_keeps_its_provider(
 
 #[test_case::test_matrix(
     [
-        ("gpt-5.5", "DS v4.1 Flash 1017", "multidex"),
+        ("gpt-5.5", "DS v4.1 Flash 1214", "multidex"),
         ("deepseek-ai/DeepSeek-V4.1-Flash", "gpt-5.5", "openai"),
         ("deepseek-ai/DeepSeek-V4.1-Flash-fast", "gpt-5.5", "openai"),
         ("deepseek-ai/DeepSeek-V4.1-Flash-ultra", "gpt-5.5", "openai"),
