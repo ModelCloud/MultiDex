@@ -86,7 +86,7 @@ async fn responses_http_continuation_survives_user_turns(
     .expect("MultiDex provider should normalize");
     let provider = providers.remove(MULTIDEX_PROVIDER_ID).unwrap();
     let test = test_codex()
-        .with_model_info_override("DS v4.1 Flash 1017", move |model_info| {
+        .with_model_info_override("DS v4.1 Flash 1214", move |model_info| {
             model_info.use_responses_lite = responses_lite;
         })
         .with_config(move |config| {
@@ -108,7 +108,7 @@ async fn responses_http_continuation_survives_user_turns(
                     text_elements: Vec::new(),
                 }])
                 .with_thread_settings(ThreadSettingsOverrides {
-                    model: Some("DS v4.1 Flash 1017".to_string()),
+                    model: Some("DS v4.1 Flash 1214".to_string()),
                     ..Default::default()
                 }),
             )
@@ -325,7 +325,7 @@ async fn run_fake_lite_turns(
                     text_elements: Vec::new(),
                 }])
                 .with_thread_settings(ThreadSettingsOverrides {
-                    model: Some("DS v4.1 Flash 1017".to_string()),
+                    model: Some("DS v4.1 Flash 1214".to_string()),
                     ..Default::default()
                 }),
             )
@@ -575,7 +575,7 @@ async fn auto_request_compression_falls_back_once_for_servers_without_zstd(
                     text_elements: Vec::new(),
                 }])
                 .with_thread_settings(ThreadSettingsOverrides {
-                    model: Some("DS v4.1 Flash 1017".to_string()),
+                    model: Some("DS v4.1 Flash 1214".to_string()),
                     ..Default::default()
                 }),
             )

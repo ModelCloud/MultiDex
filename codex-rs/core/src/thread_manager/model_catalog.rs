@@ -164,7 +164,7 @@ fn with_endpoint_catalog(config: &Config, manager: SharedModelsManager) -> Share
 }
 
 /// Default model advertised for a built-in MultiDex endpoint provider.
-const MULTIDEX_DEFAULT_MODEL: &str = "DS v4.1 Flash 1017";
+const MULTIDEX_DEFAULT_MODEL: &str = codex_model_provider_info::MULTIDEX_MODEL_ID;
 
 /// Fork-provided endpoint catalogs for providers registered in this config.
 pub fn multidex_model_catalog_for_config(config: &Config) -> Option<ModelsResponse> {

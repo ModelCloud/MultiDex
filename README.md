@@ -67,7 +67,7 @@ wire_api = "responses"
 requires_openai_auth = false
 
 [profiles.dsv41]
-model = "DS v4.1 Flash 1017"
+model = "DS v4.1 Flash 1214"
 model_provider = "dsv41"
 ```
 
@@ -103,9 +103,9 @@ requires_openai_auth = false
 
 ```toml
 # ~/.local/share/multidex/models.toml
-[models."DS v4.1 Flash 1017"]
+[models."DS v4.1 Flash 1214"]
 provider = "dsv41"
-display_name = "DS v4.1 Flash 1017"
+display_name = "DS v4.1 Flash 1214"
 discover_capabilities = true
 
 [models."lab/coder-32b"]

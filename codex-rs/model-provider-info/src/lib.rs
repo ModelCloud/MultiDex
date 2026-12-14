@@ -103,7 +103,7 @@ pub const OPENAI_PROVIDER_ID: &str = "openai";
 /// default.
 pub const MULTIDEX_PROVIDER_ID: &str = "multidex";
 /// The canonical model ID served by the bundled MultiDex endpoint.
-pub const MULTIDEX_MODEL_ID: &str = "DS v4.1 Flash 1017";
+pub use codex_protocol::openai_models::LOCAL_DEEPSEEK_FLASH_MODEL_ID as MULTIDEX_MODEL_ID;
 /// MultiDex may spend several minutes prefilling a very large prompt before it
 /// emits the next SSE event. Keep the stream alive for up to 15 minutes so the
 /// client does not treat a valid cold prefill as a dead connection.
@@ -114,7 +114,10 @@ pub fn is_multidex_provider_id(provider_id: &str) -> bool {
 }
 /// ModelCloud model IDs served by the configured MultiDex endpoint.
 pub fn is_multidex_model(model: &str) -> bool {
-    model == MULTIDEX_MODEL_ID
+    matches!(
+        model,
+        MULTIDEX_MODEL_ID | codex_protocol::openai_models::PREVIOUS_LOCAL_DEEPSEEK_FLASH_MODEL_ID
+    )
 }
 /// The built-in OpenRouter provider: OpenRouter's aggregate Responses
 /// endpoint with its `provider` routing extensions.

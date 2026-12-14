@@ -315,7 +315,7 @@ allow_fallbacks = false
                     ),
                     (
                         "multidex",
-                        "DS v4.1 Flash 1017",
+                        "DS v4.1 Flash 1214",
                         "Keep the original secret word. Acknowledge only.",
                     ),
                     (
@@ -340,7 +340,7 @@ allow_fallbacks = false
                     ),
                     (
                         "multidex",
-                        "DS v4.1 Flash 1017",
+                        "DS v4.1 Flash 1214",
                         "Keep the original secret word. Acknowledge only.",
                     ),
                     (

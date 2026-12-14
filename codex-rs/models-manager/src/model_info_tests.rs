@@ -258,15 +258,15 @@ fn unknown_model_uses_builtin_instruction_template() {
 
 #[test]
 fn multidex_dsv41_flash_uses_native_metadata() {
-    let model = model_info_from_slug("DS v4.1 Flash 1017");
+    let model = model_info_from_slug("DS v4.1 Flash 1214");
 
     assert_eq!(model.display_name, "DeepSeek v4.1 Flash (Local)");
     assert_eq!(model.context_window, Some(262_144));
     assert_eq!(model.max_context_window, Some(262_144));
     assert_eq!(model.auto_compact_token_limit(), Some(257_948));
     assert_eq!(model.usable_context_window(), Some(262_144));
-    // The local endpoint defaults to Low; hosted DeepSeek providers keep High.
-    assert_eq!(model.default_reasoning_level, Some(ReasoningEffort::Low));
+    // The local endpoint defaults to Max; hosted DeepSeek providers keep High.
+    assert_eq!(model.default_reasoning_level, Some(ReasoningEffort::Max));
     assert_eq!(
         model
             .supported_reasoning_levels
@@ -425,7 +425,7 @@ fn lithos_variants_use_1017_instructions_without_fallback_metadata() {
 fn multidex_runtime_capability_uses_only_matching_positive_local_budget() {
     assert_eq!(
         super::multidex_runtime_context_budget(
-            r#"{"model":"DS v4.1 Flash 1017","context_window":294912,"max_prompt_tokens":262144}"#,
+            r#"{"model":"DS v4.1 Flash 1214","context_window":294912,"max_prompt_tokens":262144}"#,
         ),
         Some((294_912, 262_144))
     );
@@ -435,13 +435,13 @@ fn multidex_runtime_capability_uses_only_matching_positive_local_budget() {
     );
     assert_eq!(
         super::multidex_runtime_context_budget(
-            r#"{"model":"DS v4.1 Flash 1017","context_window":0}"#,
+            r#"{"model":"DS v4.1 Flash 1214","context_window":0}"#,
         ),
         None
     );
     assert_eq!(
         super::multidex_runtime_context_budget(
-            r#"{"model":"DS v4.1 Flash 1017","context_window":262144,"max_prompt_tokens":999999}"#,
+            r#"{"model":"DS v4.1 Flash 1214","context_window":262144,"max_prompt_tokens":999999}"#,
         ),
         Some((262_144, 262_144))
     );

@@ -93,7 +93,7 @@ async fn multidex_model_is_in_catalog_while_openai_is_selected() {
         catalog
             .models
             .iter()
-            .any(|model| model.slug == "DS v4.1 Flash 1017")
+            .any(|model| model.slug == "DS v4.1 Flash 1214")
     );
     let openrouter = catalog
         .models

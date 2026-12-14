@@ -608,7 +608,7 @@ fn test_merge_configured_multidex_provider_enables_responses_continuation() {
 #[test]
 fn test_is_multidex_model_uses_only_the_canonical_id() {
     assert!(is_multidex_model(MULTIDEX_MODEL_ID));
-    assert!(!is_multidex_model("DS v4.1 Flash 1017-preview"));
+    assert!(!is_multidex_model("DS v4.1 Flash 1214-preview"));
     assert!(!is_multidex_model("gpt-5.6"));
 }
 

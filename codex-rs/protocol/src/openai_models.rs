@@ -3,6 +3,9 @@
 //! These types are serialized across core, TUI, app-server, and SDK boundaries, so field defaults
 //! are used to preserve compatibility when older payloads omit newly introduced attributes.
 
+pub const LOCAL_DEEPSEEK_FLASH_MODEL_ID: &str = "DS v4.1 Flash 1214";
+pub const PREVIOUS_LOCAL_DEEPSEEK_FLASH_MODEL_ID: &str = "DS v4.1 Flash 1017";
+
 use std::fmt;
 use std::str::FromStr;
 use std::sync::Arc;
@@ -612,7 +615,8 @@ impl ModelInfo {
         // unrelated models retain upstream's 90% auto-compaction ceiling.
         if matches!(
             self.slug.as_str(),
-            "DS v4.1 Flash 1017"
+            LOCAL_DEEPSEEK_FLASH_MODEL_ID
+                | PREVIOUS_LOCAL_DEEPSEEK_FLASH_MODEL_ID
                 | "DeepSeek-V4.1-Flash-1017"
                 | "deepseek/deepseek-v4.1-flash-1017"
                 | "deepinfra/deepseek-v4.1-flash-1017-flex"
@@ -2424,7 +2428,7 @@ mod tests {
     #[test]
     fn deepseek_provider_variants_share_fixed_compaction_headroom() {
         for slug in [
-            "DS v4.1 Flash 1017",
+            "DS v4.1 Flash 1214",
             "DeepSeek-V4.1-Flash-1017",
             "deepseek/deepseek-v4.1-flash-1017",
             "deepseek-ai/DeepSeek-V4.1-Flash",
