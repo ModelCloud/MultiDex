@@ -637,7 +637,9 @@ impl ModelInfo {
             LOCAL_DEEPSEEK_FLASH_MODEL_ID
                 | PREVIOUS_LOCAL_DEEPSEEK_FLASH_MODEL_ID
                 | "DeepSeek-V4.1-Flash-1214"
-                | "deepseek-ai/DeepSeek-V4.1-Flash-1214"
+                | SAIL_DSV41_FLASH_MODEL_ID
+                | SAIL_DSV41_FLASH_BALANCED_MODEL_ID
+                | SAIL_DSV41_FLASH_FLEX_MODEL_ID
                 | "deepseek/deepseek-v4.1-flash-1214"
                 | "deepinfra/deepseek-v4.1-flash-1214-flex"
                 | "deepinfra/deepseek-v4.1-flash-1214-priority"
@@ -2450,7 +2452,9 @@ mod tests {
         for slug in [
             "DS v4.1 Flash 1214",
             "DeepSeek-V4.1-Flash-1214",
-            "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+            SAIL_DSV41_FLASH_MODEL_ID,
+            SAIL_DSV41_FLASH_BALANCED_MODEL_ID,
+            SAIL_DSV41_FLASH_FLEX_MODEL_ID,
             "deepseek/deepseek-v4.1-flash-1214",
             "deepseek-ai/DeepSeek-V4.1-Flash",
             "deepseek-ai/DeepSeek-V4.1-Flash-fast",
