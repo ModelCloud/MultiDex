@@ -7,8 +7,10 @@ Compatibility points to preserve:
 
 - Official OpenAI models use their official provider. `DS v4.1 Flash 1214` uses
   the configured `multidex` provider, including after a model switch or resume.
-- MultiDex reads its live context capacity and compacts at context minus 4,196
-  tokens. A changed capacity can trigger compaction before the next request.
+- DeepSeek v4.1 Flash routes share a 524,288-token context window. Use a lower
+  limit if Local advertises one. Compact 4,196 tokens below the prompt ceiling
+  (491,520 by default). A smaller destination model can require pre-turn
+  compaction when switching.
 - Mid-turn MultiDex steer cancels only the active local stream and retains the
   turn. Upstream Responses Lite interruption still drains its response.
 - A dropped response stream cancels its upstream request. Keep this behavior

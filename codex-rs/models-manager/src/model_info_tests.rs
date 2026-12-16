@@ -261,10 +261,10 @@ fn multidex_dsv41_flash_uses_native_metadata() {
     let model = model_info_from_slug("DS v4.1 Flash 1214");
 
     assert_eq!(model.display_name, "DeepSeek v4.1 Flash (Local)");
-    assert_eq!(model.context_window, Some(262_144));
-    assert_eq!(model.max_context_window, Some(262_144));
-    assert_eq!(model.auto_compact_token_limit(), Some(257_948));
-    assert_eq!(model.usable_context_window(), Some(262_144));
+    assert_eq!(model.context_window, Some(524_288));
+    assert_eq!(model.max_context_window, Some(524_288));
+    assert_eq!(model.auto_compact_token_limit(), Some(487_324));
+    assert_eq!(model.usable_context_window(), Some(524_288));
     // Every 1214 route defaults to High.
     assert_eq!(model.default_reasoning_level, Some(ReasoningEffort::High));
     assert_eq!(
@@ -301,8 +301,8 @@ fn wafer_catalog_registers_only_standard_1017_checkpoint() {
         .collect();
     assert_eq!(wafer.len(), 1);
     assert_eq!(wafer[0].slug, "DeepSeek-V4.1-Flash-1214");
-    assert_eq!(wafer[0].context_window, Some(262_144));
-    assert_eq!(wafer[0].auto_compact_token_limit(), Some(257_948));
+    assert_eq!(wafer[0].context_window, Some(524_288));
+    assert_eq!(wafer[0].auto_compact_token_limit(), Some(487_324));
     assert_eq!(
         wafer[0].default_reasoning_level,
         Some(ReasoningEffort::High)
@@ -322,8 +322,8 @@ fn sail_catalog_registers_one_1214_responses_model() {
         .collect();
     assert_eq!(sail.len(), 1);
     assert_eq!(sail[0].slug, "deepseek-ai/DeepSeek-V4.1-Flash-1214");
-    assert_eq!(sail[0].context_window, Some(262_144));
-    assert_eq!(sail[0].auto_compact_token_limit(), Some(257_948));
+    assert_eq!(sail[0].context_window, Some(524_288));
+    assert_eq!(sail[0].auto_compact_token_limit(), Some(487_324));
     assert_eq!(sail[0].default_reasoning_level, Some(ReasoningEffort::High));
     assert_eq!(sail[0].apply_patch_tool_type, None);
     assert_eq!(
@@ -402,7 +402,7 @@ fn dsv41_flash_uses_deepseek_harness_prompt() {
         );
     }
     assert_eq!(openrouter.slug, "deepseek/deepseek-v4.1-flash-1214");
-    assert_eq!(openrouter.context_window, Some(262_144));
+    assert_eq!(openrouter.context_window, Some(524_288));
     assert_eq!(
         openrouter.default_reasoning_level,
         Some(ReasoningEffort::High)
@@ -433,8 +433,8 @@ fn lithos_variants_use_1017_instructions_without_fallback_metadata() {
         assert!(model.display_name.starts_with("DeepSeek v4.1 Flash"));
         assert_eq!(render_model_instructions(&model), DEEPSEEK_INSTRUCTIONS);
         assert_eq!(model.default_reasoning_level, Some(ReasoningEffort::High));
-        assert_eq!(model.context_window, Some(262_144));
-        assert_eq!(model.auto_compact_token_limit(), Some(257_948));
+        assert_eq!(model.context_window, Some(524_288));
+        assert_eq!(model.auto_compact_token_limit(), Some(487_324));
         assert!(!model.supports_reasoning_summary_parameter);
         assert!(model.service_tiers.is_empty());
     }
@@ -442,6 +442,12 @@ fn lithos_variants_use_1017_instructions_without_fallback_metadata() {
 
 #[test]
 fn multidex_runtime_capability_uses_only_matching_positive_local_budget() {
+    assert_eq!(
+        super::multidex_runtime_context_budget(
+            r#"{"model":"DS v4.1 Flash 1214","context_window":1048576,"max_prompt_tokens":999999}"#,
+        ),
+        Some((524_288, 524_288))
+    );
     assert_eq!(
         super::multidex_runtime_context_budget(
             r#"{"model":"DS v4.1 Flash 1214","context_window":294912,"max_prompt_tokens":262144}"#,
@@ -483,13 +489,29 @@ fn deepseek_provider_switches_share_local_context_and_compaction_budget() {
         LITHOS_DSV41_FLASH[2],
     ] {
         let bundled = model_info_from_slug(slug);
-        assert_eq!(bundled.context_window, Some(262_144), "{slug}");
-        assert_eq!(bundled.max_context_window, Some(262_144), "{slug}");
-        assert_eq!(bundled.auto_compact_token_limit(), Some(257_948), "{slug}");
+        assert_eq!(bundled.context_window, Some(524_288), "{slug}");
+        assert_eq!(bundled.max_context_window, Some(524_288), "{slug}");
+        assert_eq!(bundled.auto_compact_token_limit(), Some(487_324), "{slug}");
         let model = super::apply_local_context_budget(bundled, local_window, local_prompt);
         assert_eq!(model.context_window, Some(local_window), "{slug}");
         assert_eq!(model.max_context_window, None, "{slug}");
         assert_eq!(model.auto_compact_token_limit(), Some(257_948), "{slug}");
+    }
+}
+
+#[test]
+fn flash_512k_and_openai_budgets_are_model_specific() {
+    let mut openai = model_info_from_slug("gpt-6.2-sol");
+    openai.context_window = Some(262_144);
+    let config = ModelsManagerConfig::default();
+    let openai_window = with_config_overrides(openai.clone(), &config).usable_context_window();
+    for slug in DEEPINFRA_DSV41_FLASH {
+        let flash = with_config_overrides(model_info_from_slug(slug), &config);
+        assert_eq!(flash.usable_context_window(), Some(524_288));
+        assert!(flash.auto_compact_token_limit().unwrap() > 400_000);
+        let switched_back = with_config_overrides(openai.clone(), &config);
+        assert_eq!(switched_back.usable_context_window(), openai_window);
+        assert!(switched_back.auto_compact_token_limit().unwrap() < 400_000);
     }
 }
 
@@ -508,7 +530,7 @@ fn deepseek_without_local_snapshot_clamps_oversized_config_override() {
         OPENROUTER_DSV41_FLASH,
     ] {
         let model = with_config_overrides(model_info_from_slug(slug), &config);
-        assert_eq!(model.context_window, Some(262_144), "{slug}");
+        assert_eq!(model.context_window, Some(524_288), "{slug}");
     }
 }
 
