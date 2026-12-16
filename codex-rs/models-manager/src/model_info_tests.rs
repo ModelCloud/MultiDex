@@ -302,7 +302,7 @@ fn wafer_catalog_registers_only_standard_1017_checkpoint() {
     assert_eq!(wafer.len(), 1);
     assert_eq!(wafer[0].slug, "DeepSeek-V4.1-Flash-1214");
     assert_eq!(wafer[0].context_window, Some(524_288));
-    assert_eq!(wafer[0].auto_compact_token_limit(), Some(487_324));
+    assert_eq!(wafer[0].auto_compact_token_limit(), Some(520_092));
     assert_eq!(
         wafer[0].default_reasoning_level,
         Some(ReasoningEffort::High)
@@ -323,7 +323,7 @@ fn sail_catalog_registers_one_1214_responses_model() {
     assert_eq!(sail.len(), 1);
     assert_eq!(sail[0].slug, "deepseek-ai/DeepSeek-V4.1-Flash-1214");
     assert_eq!(sail[0].context_window, Some(524_288));
-    assert_eq!(sail[0].auto_compact_token_limit(), Some(487_324));
+    assert_eq!(sail[0].auto_compact_token_limit(), Some(520_092));
     assert_eq!(sail[0].default_reasoning_level, Some(ReasoningEffort::High));
     assert_eq!(sail[0].apply_patch_tool_type, None);
     assert_eq!(
@@ -333,7 +333,7 @@ fn sail_catalog_registers_one_1214_responses_model() {
 }
 
 #[test]
-fn deepinfra_variants_share_the_local_context_budget() {
+fn deepinfra_variants_share_the_512k_hosted_context_budget() {
     let models = multidex_model_catalog().models;
     let local = models
         .iter()
@@ -346,10 +346,7 @@ fn deepinfra_variants_share_the_local_context_budget() {
     assert_eq!(deepinfra.len(), 3);
     for model in deepinfra {
         assert_eq!(model.context_window, local.context_window);
-        assert_eq!(
-            model.auto_compact_token_limit(),
-            local.auto_compact_token_limit()
-        );
+        assert_eq!(model.auto_compact_token_limit(), Some(520_092));
         assert_eq!(model.default_reasoning_level, Some(ReasoningEffort::High));
         assert_eq!(model.apply_patch_tool_type, None);
         assert_eq!(
@@ -434,7 +431,7 @@ fn lithos_variants_use_1017_instructions_without_fallback_metadata() {
         assert_eq!(render_model_instructions(&model), DEEPSEEK_INSTRUCTIONS);
         assert_eq!(model.default_reasoning_level, Some(ReasoningEffort::High));
         assert_eq!(model.context_window, Some(524_288));
-        assert_eq!(model.auto_compact_token_limit(), Some(487_324));
+        assert_eq!(model.auto_compact_token_limit(), Some(520_092));
         assert!(!model.supports_reasoning_summary_parameter);
         assert!(model.service_tiers.is_empty());
     }
@@ -473,11 +470,17 @@ fn multidex_runtime_capability_uses_only_matching_positive_local_budget() {
 }
 
 #[test]
-fn deepseek_provider_switches_share_local_context_and_compaction_budget() {
-    let local_window = 294_912;
-    let local_prompt = 262_144;
+fn hosted_deepseek_keeps_512k_with_a_smaller_local_snapshot() {
+    let local_snapshot =
+        r#"{"model":"DS v4.1 Flash 1214","context_window":294912,"max_prompt_tokens":262144}"#;
+    let local = super::with_local_runtime_snapshot(
+        super::multidex_dsv41_flash_model_info(),
+        local_snapshot,
+    );
+    assert_eq!(local.context_window, Some(294_912));
+    assert_eq!(local.auto_compact_token_limit(), Some(257_948));
+
     for slug in [
-        MULTIDEX_DSV41_FLASH,
         OPENROUTER_DSV41_FLASH,
         WAFER_DSV41_FLASH,
         SAIL_DSV41_FLASH,
@@ -488,14 +491,10 @@ fn deepseek_provider_switches_share_local_context_and_compaction_budget() {
         LITHOS_DSV41_FLASH[1],
         LITHOS_DSV41_FLASH[2],
     ] {
-        let bundled = model_info_from_slug(slug);
-        assert_eq!(bundled.context_window, Some(524_288), "{slug}");
-        assert_eq!(bundled.max_context_window, Some(524_288), "{slug}");
-        assert_eq!(bundled.auto_compact_token_limit(), Some(487_324), "{slug}");
-        let model = super::apply_local_context_budget(bundled, local_window, local_prompt);
-        assert_eq!(model.context_window, Some(local_window), "{slug}");
-        assert_eq!(model.max_context_window, None, "{slug}");
-        assert_eq!(model.auto_compact_token_limit(), Some(257_948), "{slug}");
+        let model = super::with_local_runtime_snapshot(model_info_from_slug(slug), local_snapshot);
+        assert_eq!(model.context_window, Some(524_288), "{slug}");
+        assert_eq!(model.max_context_window, Some(524_288), "{slug}");
+        assert_eq!(model.auto_compact_token_limit(), Some(520_092), "{slug}");
     }
 }
 

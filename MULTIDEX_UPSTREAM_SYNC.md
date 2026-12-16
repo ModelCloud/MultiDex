@@ -7,10 +7,11 @@ Compatibility points to preserve:
 
 - Official OpenAI models use their official provider. `DS v4.1 Flash 1214` uses
   the configured `multidex` provider, including after a model switch or resume.
-- DeepSeek v4.1 Flash routes share a 524,288-token context window. Use a lower
-  limit if Local advertises one. Compact 4,196 tokens below the prompt ceiling
-  (491,520 by default). A smaller destination model can require pre-turn
-  compaction when switching.
+- DeepSeek v4.1 Flash routes default to a 524,288-token context window and
+  compact 4,196 tokens below their prompt ceiling. Local alone uses its live
+  capability snapshot and defaults to a 491,520-token prompt ceiling. Hosted
+  routes can run independently when Local is offline or advertises a smaller
+  window. A smaller destination model can require pre-turn compaction.
 - Mid-turn MultiDex steer cancels only the active local stream and retains the
   turn. Upstream Responses Lite interruption still drains its response.
 - A dropped response stream cancels its upstream request. Keep this behavior

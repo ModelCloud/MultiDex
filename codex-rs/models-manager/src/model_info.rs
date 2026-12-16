@@ -116,12 +116,9 @@ pub fn prefer_high_reasoning_default(mut model: ModelInfo) -> ModelInfo {
     model
 }
 
-/// Use the local endpoint's live budget for every DeepSeek provider variant.
-/// The snapshot comes from the local `/v1/models/{id}` endpoint. Keep the
-/// bundled local budget when discovery fails; never inherit a hosted
-/// provider's larger published window during a provider switch.
+/// Local capability data applies only to the model served by that endpoint.
 fn apply_multidex_runtime_capabilities(model: ModelInfo) -> ModelInfo {
-    if !is_dsv41_flash_model(&model.slug) {
+    if model.slug != MULTIDEX_DSV41_FLASH {
         return model;
     }
     let Some(codex_home) = std::env::var_os("CODEX_HOME") else {
@@ -131,7 +128,14 @@ fn apply_multidex_runtime_capabilities(model: ModelInfo) -> ModelInfo {
     let Ok(contents) = std::fs::read_to_string(path) else {
         return model;
     };
-    let Some((context_window, max_prompt_tokens)) = multidex_runtime_context_budget(&contents)
+    with_local_runtime_snapshot(model, &contents)
+}
+
+fn with_local_runtime_snapshot(model: ModelInfo, contents: &str) -> ModelInfo {
+    if model.slug != MULTIDEX_DSV41_FLASH {
+        return model;
+    }
+    let Some((context_window, max_prompt_tokens)) = multidex_runtime_context_budget(contents)
     else {
         return model;
     };
@@ -148,15 +152,6 @@ fn apply_local_context_budget(
     model.auto_compact_token_limit =
         Some(max_prompt_tokens.saturating_sub(MULTIDEX_DSV41_FLASH_COMPACTION_HEADROOM));
     model
-}
-
-fn is_dsv41_flash_model(slug: &str) -> bool {
-    slug == MULTIDEX_DSV41_FLASH
-        || slug == OPENROUTER_DSV41_FLASH
-        || slug == WAFER_DSV41_FLASH
-        || slug == SAIL_DSV41_FLASH
-        || DEEPINFRA_DSV41_FLASH.contains(&slug)
-        || LITHOS_DSV41_FLASH.contains(&slug)
 }
 
 fn multidex_runtime_context_budget(contents: &str) -> Option<(i64, i64)> {
@@ -221,19 +216,19 @@ pub fn model_info_from_slug(slug: &str) -> ModelInfo {
         return apply_multidex_runtime_capabilities(multidex_dsv41_flash_model_info());
     }
     if slug == OPENROUTER_DSV41_FLASH {
-        return apply_multidex_runtime_capabilities(openrouter_dsv41_flash_model_info());
+        return openrouter_dsv41_flash_model_info();
     }
     if slug == WAFER_DSV41_FLASH {
-        return apply_multidex_runtime_capabilities(wafer_dsv41_flash_model_info());
+        return wafer_dsv41_flash_model_info();
     }
     if slug == SAIL_DSV41_FLASH {
-        return apply_multidex_runtime_capabilities(sail_dsv41_flash_model_info());
+        return sail_dsv41_flash_model_info();
     }
     if DEEPINFRA_DSV41_FLASH.contains(&slug) {
-        return apply_multidex_runtime_capabilities(deepinfra_dsv41_flash_model_info(slug));
+        return deepinfra_dsv41_flash_model_info(slug);
     }
     if LITHOS_DSV41_FLASH.contains(&slug) {
-        return apply_multidex_runtime_capabilities(lithos_dsv41_flash_model_info(slug));
+        return lithos_dsv41_flash_model_info(slug);
     }
     warn!("Unknown model {slug} is used. This will use fallback model metadata.");
     ModelInfo {
@@ -308,7 +303,9 @@ pub fn multidex_model_catalog() -> ModelsResponse {
             && !DEEPINFRA_DSV41_FLASH.contains(&model.slug.as_str())
             && !LITHOS_DSV41_FLASH.contains(&model.slug.as_str())
     });
-    catalog.models.push(multidex_dsv41_flash_model_info());
+    catalog.models.push(apply_multidex_runtime_capabilities(
+        multidex_dsv41_flash_model_info(),
+    ));
     catalog.models.push(wafer_dsv41_flash_model_info());
     catalog.models.push(sail_dsv41_flash_model_info());
     catalog
@@ -318,11 +315,6 @@ pub fn multidex_model_catalog() -> ModelsResponse {
     catalog
         .models
         .extend(LITHOS_DSV41_FLASH.map(lithos_dsv41_flash_model_info));
-    for model in &mut catalog.models {
-        if is_dsv41_flash_model(&model.slug) {
-            *model = apply_multidex_runtime_capabilities(model.clone());
-        }
-    }
     catalog
 }
 
@@ -571,14 +563,17 @@ fn dsv41_flash_model_info(
         web_search_tool_type: WebSearchToolType::Text,
         truncation_policy: TruncationPolicyConfig::tokens(/*limit*/ 10_000),
         supports_image_detail_original: false,
-        // Conservative fallback shared by every DeepSeek provider. A live
-        // local endpoint snapshot replaces the context window and sets the
-        // compact threshold below its separate max_prompt_tokens ceiling.
+        // All routes default to 512K. Only the Local route uses Lite's
+        // separately advertised context and prompt budgets.
         context_window: Some(MULTIDEX_DSV41_FLASH_CONTEXT_WINDOW),
         // Cap user overrides to the shared fallback when discovery is absent.
         // A live local endpoint snapshot removes this cap and replaces it.
         max_context_window: Some(MULTIDEX_DSV41_FLASH_CONTEXT_WINDOW),
-        auto_compact_token_limit: Some(MULTIDEX_DSV41_FLASH_AUTO_COMPACT_TOKEN_LIMIT),
+        auto_compact_token_limit: Some(if slug == MULTIDEX_DSV41_FLASH {
+            MULTIDEX_DSV41_FLASH_AUTO_COMPACT_TOKEN_LIMIT
+        } else {
+            MULTIDEX_DSV41_FLASH_CONTEXT_WINDOW - MULTIDEX_DSV41_FLASH_COMPACTION_HEADROOM
+        }),
         comp_hash: None,
         effective_context_window_percent: 100,
         experimental_supported_tools: Vec::new(),
