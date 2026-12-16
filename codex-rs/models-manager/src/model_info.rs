@@ -44,10 +44,13 @@ const LITHOS_DSV41_FLASH: [&str; 3] = [
     "deepseek-ai/DeepSeek-V4.1-Flash-fast",
     "deepseek-ai/DeepSeek-V4.1-Flash-ultra",
 ];
-const MULTIDEX_DSV41_FLASH_CONTEXT_WINDOW: i64 = 262_144;
+const MULTIDEX_DSV41_FLASH_CONTEXT_WINDOW: i64 = 524_288;
+// Lite reserves part of its context window for generation. Use its deployed
+// prompt ceiling when capability discovery is unavailable.
+const MULTIDEX_DSV41_FLASH_MAX_PROMPT_TOKENS: i64 = 491_520;
 const MULTIDEX_DSV41_FLASH_COMPACTION_HEADROOM: i64 = 4_196;
 const MULTIDEX_DSV41_FLASH_AUTO_COMPACT_TOKEN_LIMIT: i64 =
-    MULTIDEX_DSV41_FLASH_CONTEXT_WINDOW - MULTIDEX_DSV41_FLASH_COMPACTION_HEADROOM;
+    MULTIDEX_DSV41_FLASH_MAX_PROMPT_TOKENS - MULTIDEX_DSV41_FLASH_COMPACTION_HEADROOM;
 const MULTIDEX_RUNTIME_CAPABILITIES_FILE: &str = "multidex-runtime-capabilities.json";
 
 #[derive(Deserialize)]
@@ -161,12 +164,15 @@ fn multidex_runtime_context_budget(contents: &str) -> Option<(i64, i64)> {
     if capabilities.model != MULTIDEX_DSV41_FLASH || capabilities.context_window <= 0 {
         return None;
     }
+    let context_window = capabilities
+        .context_window
+        .min(MULTIDEX_DSV41_FLASH_CONTEXT_WINDOW);
     let max_prompt_tokens = capabilities
         .max_prompt_tokens
         .filter(|tokens| *tokens > 0)
-        .unwrap_or(capabilities.context_window)
-        .min(capabilities.context_window);
-    Some((capabilities.context_window, max_prompt_tokens))
+        .unwrap_or(context_window)
+        .min(context_window);
+    Some((context_window, max_prompt_tokens))
 }
 
 fn strip_personality_section(instructions: &mut CodexCachedStr) {
