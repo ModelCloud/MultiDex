@@ -83,7 +83,7 @@ impl ReqwestTransport {
         }
     }
 
-    async fn send(&self, req: Request) -> Result<HttpResponse, TransportError> {
+    async fn send(&self, req: Request, streaming: bool) -> Result<HttpResponse, TransportError> {
         let private = req.has_private_body();
         let prepared = req.prepare_wire_body().map_err(TransportError::Build)?;
 
@@ -110,7 +110,7 @@ impl ReqwestTransport {
                 HttpClientBackend::Routed(pool) => pool
                     .send(request)
                     .await
-                    .map_err(Self::map_route_aware_error),
+                    .map_err(|error| Self::map_send_error(error, streaming)),
                 HttpClientBackend::Direct(client) => {
                     let mut request = request
                         .build(client)
@@ -122,13 +122,13 @@ impl ReqwestTransport {
                         .execute(request)
                         .await
                         .map(HttpResponse::from)
-                        .map_err(|error| Self::map_error(error.into()))
+                        .map_err(|error| Self::map_send_error(error.into(), streaming))
                 }
             },
             TransportClient::RouteAware(client) => client
                 .send(request)
                 .await
-                .map_err(Self::map_route_aware_error),
+                .map_err(|error| Self::map_send_error(error, streaming)),
         }
     }
 
@@ -145,7 +145,16 @@ impl ReqwestTransport {
         }
     }
 
-    fn map_route_aware_error(error: RouteAwareRequestError) -> TransportError {
+    fn map_send_error(error: RouteAwareRequestError, streaming: bool) -> TransportError {
+        if streaming
+            && error.is_request()
+            && !error.is_timeout()
+            && !error.is_connect()
+            && !error.is_body()
+            && !error.is_builder()
+        {
+            return TransportError::RequestDisconnected(error.without_url());
+        }
         match error.without_url() {
             RouteAwareRequestError::Policy(denied) => TransportError::Policy(denied),
             RouteAwareRequestError::Request(error) => Self::map_error(error.into()),
@@ -206,7 +215,7 @@ impl HttpTransport for ReqwestTransport {
 
         let url = req.url.clone();
         let response_body_limit_bytes = req.response_body_limit_bytes;
-        let resp = self.send(req).await?;
+        let resp = self.send(req, /*streaming*/ false).await?;
         let status = resp.status();
         let headers = resp.headers().clone();
         let retry_after = RetryAfter::from_headers(&headers);
@@ -246,7 +255,7 @@ impl HttpTransport for ReqwestTransport {
 
         let url = req.url.clone();
         let response_body_limit_bytes = req.response_body_limit_bytes;
-        let resp = self.send(req).await?;
+        let resp = self.send(req, /*streaming*/ true).await?;
         let status = resp.status();
         let headers = resp.headers().clone();
         if !status.is_success() {

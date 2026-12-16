@@ -1252,9 +1252,8 @@ pub fn merge_configured_model_providers(
         provider.multidex_compatibility = is_multidex_provider_id(&key);
         if provider.multidex_compatibility {
             provider.supports_responses_continuation = true;
-            // Do not automatically replay large MultiDex prompts on either
-            // request or stream errors. Surface failures instead of silently
-            // consuming minutes of prefill on repeated attempts.
+            // Keep generic retries off for large MultiDex prompts. The Responses
+            // client handles one reconnect when a request drops before headers.
             provider.request_max_retries = Some(0);
             provider.stream_max_retries = Some(0);
             provider.stream_idle_timeout_ms = Some(MULTIDEX_STREAM_IDLE_TIMEOUT_MS);

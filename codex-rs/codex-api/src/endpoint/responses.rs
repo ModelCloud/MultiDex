@@ -26,9 +26,7 @@ use http::StatusCode;
 use serde_json::Value;
 use std::sync::Arc;
 use std::sync::OnceLock;
-use std::time::Duration;
 use tracing::instrument;
-use url::Url;
 
 pub struct ResponsesClient<T: HttpTransport> {
     session: EndpointSession<T>,
@@ -92,35 +90,6 @@ impl<T: HttpTransport> ResponsesClient<T> {
                 extra_headers,
                 /*body*/ None,
                 |_| {},
-            )
-            .await?;
-        Ok(())
-    }
-
-    /// Checks the health route alongside a provider's `/v1` API root.
-    /// A successful check only establishes reachability, not response-ID validity.
-    pub async fn check_health(&self, extra_headers: HeaderMap) -> Result<(), ApiError> {
-        let mut url = Url::parse(&self.session.provider().base_url).map_err(|_| {
-            ApiError::InvalidRequest {
-                message: "invalid Responses provider URL".to_string(),
-            }
-        })?;
-        let base_path = url.path().trim_end_matches('/');
-        let root_path = base_path.strip_suffix("/v1").unwrap_or(base_path);
-        url.set_path(&format!("{root_path}/health"));
-        url.set_query(None);
-        let health_url = url.to_string();
-        self.session
-            .execute_with(
-                Method::GET,
-                "/health",
-                extra_headers,
-                /*body*/ None,
-                |request| {
-                    request.url.clone_from(&health_url);
-                    request.timeout = Some(Duration::from_secs(2));
-                    request.response_body_limit_bytes = Some(4096);
-                },
             )
             .await?;
         Ok(())

@@ -3313,6 +3313,7 @@ impl ResponsesHttpExecutor<'_> {
         let mut provider_auth_recovery_attempted = false;
         let mut pending_retry = PendingUnauthorizedRetry::default();
         let mut continuation_probe_retries = 0;
+        let mut retried_disconnected_request = false;
         let mut omitted_tools_retried = false;
         // Set after a negotiated zstd request was rejected for its coding: the same request is
         // resent uncompressed, and the probe status tells whether compression was the cause.
@@ -3662,6 +3663,28 @@ impl ResponsesHttpExecutor<'_> {
                     continue;
                 }
                 Err(err) => {
+                    let provider = self.client.provider_info();
+                    if provider.multidex_compatibility
+                        && !provider.uses_chat_completions()
+                        && !retried_disconnected_request
+                        && matches!(
+                            &err,
+                            ApiError::Transport(TransportError::RequestDisconnected(_))
+                        )
+                    {
+                        retried_disconnected_request = true;
+                        inference_trace_attempt.record_failed(
+                            &err,
+                            /*upstream_request_id*/ None,
+                            /*output_items*/ &[],
+                        );
+                        // The next iteration creates a new HTTP client and connection pool.
+                        // Keep the existing continuation and resend the same turn.
+                        warn!(
+                            "Local Responses request disconnected before headers; retrying on a fresh connection"
+                        );
+                        continue;
+                    }
                     if negotiated_compression
                         && let ApiError::Transport(TransportError::Http {
                             status, headers, ..
@@ -3741,36 +3764,7 @@ impl ResponsesHttpExecutor<'_> {
                             );
                             continue;
                         }
-                        let transport_failure = matches!(
-                            &err,
-                            ApiError::Transport(
-                                TransportError::Timeout
-                                    | TransportError::Connection(_)
-                                    | TransportError::Network(_)
-                                    | TransportError::RetryLimit
-                            )
-                        );
-                        let mut endpoint_healthy = !transport_failure;
-                        if transport_failure {
-                            let deadline = Instant::now() + Duration::from_secs(20);
-                            while let Some(remaining) =
-                                deadline.checked_duration_since(Instant::now())
-                            {
-                                if matches!(
-                                    tokio::time::timeout(
-                                        remaining.min(Duration::from_secs(3)),
-                                        client.check_health(probe_headers.clone())
-                                    )
-                                    .await,
-                                    Ok(Ok(()))
-                                ) {
-                                    endpoint_healthy = true;
-                                    break;
-                                }
-                                tokio::time::sleep(Duration::from_millis(500)).await;
-                            }
-                        }
-                        if endpoint_healthy {
+                        if matches!(&err, ApiError::Transport(TransportError::Http { .. })) {
                             match tokio::time::timeout(
                                 Duration::from_secs(5),
                                 client.retrieve_response(continuation_id, probe_headers),
@@ -3806,18 +3800,15 @@ impl ResponsesHttpExecutor<'_> {
                                 }
                                 Ok(Ok(())) | Ok(Err(_)) | Err(_) => {}
                             }
-                        } else {
-                            warn!(
-                                "Responses endpoint is unavailable; preserving continuation pointer"
-                            );
                         }
                     }
                     let response_debug_context =
                         extract_response_debug_context_from_api_error(&err);
                     let err = match err {
-                        ApiError::Transport(error @ TransportError::Network(_))
-                            if deepinfra_auto =>
-                        {
+                        ApiError::Transport(
+                            error @ (TransportError::Network(_)
+                            | TransportError::RequestDisconnected(_)),
+                        ) if deepinfra_auto => {
                             // Keep the transport marker used for SSE body failures as well.
                             CodexErr::Stream(format!("Transport error: {error}"))
                         }

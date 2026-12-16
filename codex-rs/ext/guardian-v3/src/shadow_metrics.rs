@@ -59,9 +59,11 @@ fn failure_reason(error: &anyhow::Error) -> Cow<'static, str> {
         ApiError::Transport(TransportError::Http { status, .. }) | ApiError::Api { status, .. } => {
             return Cow::Owned(format!("http_{}", status.as_u16()));
         }
-        ApiError::Transport(TransportError::Connection(_) | TransportError::Network(_)) => {
-            "network_error"
-        }
+        ApiError::Transport(
+            TransportError::Connection(_)
+            | TransportError::RequestDisconnected(_)
+            | TransportError::Network(_),
+        ) => "network_error",
         ApiError::Transport(_) => "transport_error",
         ApiError::RateLimitExceeded { .. } | ApiError::RateLimit(_) => "rate_limit",
         ApiError::Stream(_) => "stream_error",

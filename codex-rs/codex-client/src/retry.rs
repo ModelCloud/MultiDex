@@ -31,6 +31,7 @@ impl RetryOn {
             }
             TransportError::Timeout
             | TransportError::Connection(_)
+            | TransportError::RequestDisconnected(_)
             | TransportError::Network(_) => self.retry_transport,
             TransportError::Build(_)
             | TransportError::RetryLimit
