@@ -106,8 +106,8 @@ Provider-specific wire IDs remain distinct:
 | Lithos     | Fast    | `deepseek-ai/DeepSeek-V4.1-Flash-fast`  |
 | Lithos     | Ultra   | `deepseek-ai/DeepSeek-V4.1-Flash-ultra` |
 
-Local, OpenRouter, Wafer US, and DeepInfra serve revision 1214. Local
-defaults to Max reasoning. Lithos Flash tiers are hidden from the bundled
+Local, OpenRouter, Wafer US, and DeepInfra serve revision 1214. All four
+default to Low reasoning. Lithos Flash tiers are hidden from the bundled
 picker pending confirmation of their checkpoint.
 
 The adapter preserves text, reasoning, structured function/custom tool calls,

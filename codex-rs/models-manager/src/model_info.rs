@@ -349,7 +349,7 @@ fn multidex_dsv41_flash_model_info() -> ModelInfo {
         "DeepSeek v4.1 Flash (Local)",
         "DeepSeek v4.1 Flash 1214 served by the local endpoint.",
         /*default_reasoning_level*/
-        ReasoningEffort::Max,
+        ReasoningEffort::Low,
         /*supports_reasoning_summary_parameter*/ false,
         /*default_reasoning_summary*/ ReasoningSummary::None,
         /*priority*/ 0,
@@ -362,7 +362,7 @@ fn openrouter_dsv41_flash_model_info() -> ModelInfo {
         OPENROUTER_DSV41_FLASH,
         "DeepSeek v4.1 Flash (OpenRouter)",
         "DeepSeek v4.1 Flash 1214 coding model served through OpenRouter.",
-        /*default_reasoning_level*/ ReasoningEffort::High,
+        /*default_reasoning_level*/ ReasoningEffort::Low,
         // OpenRouter normalizes reasoning into a distinct stream rather than
         // mirroring raw thinking text, so the summary parameter is safe.
         /*supports_reasoning_summary_parameter*/
@@ -376,8 +376,8 @@ fn wafer_dsv41_flash_model_info() -> ModelInfo {
     dsv41_flash_model_info(
         WAFER_DSV41_FLASH,
         "DeepSeek v4.1 Flash (Wafer)",
-        "DeepSeek v4.1 Flash 1017 standard model served by Wafer US.",
-        ReasoningEffort::High,
+        "DeepSeek v4.1 Flash 1214 standard model served by Wafer US.",
+        ReasoningEffort::Low,
         false,
         ReasoningSummary::None,
         1,
@@ -393,13 +393,13 @@ fn deepinfra_dsv41_flash_model_info(slug: &str) -> ModelInfo {
     let description = if variant == "Auto" {
         "Starts on Flex. On transient errors, switches to Priority immediately before streaming, or after Flex retries if streaming already started."
     } else {
-        "DeepSeek v4.1 Flash 1017 served through DeepInfra Responses."
+        "DeepSeek v4.1 Flash 1214 served through DeepInfra Responses."
     };
     let mut model = dsv41_flash_model_info(
         slug,
         &format!("DeepSeek v4.1 Flash (DeepInfra {variant})"),
         description,
-        ReasoningEffort::High,
+        ReasoningEffort::Low,
         false,
         ReasoningSummary::None,
         2,

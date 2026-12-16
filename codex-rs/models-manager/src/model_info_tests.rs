@@ -265,8 +265,8 @@ fn multidex_dsv41_flash_uses_native_metadata() {
     assert_eq!(model.max_context_window, Some(262_144));
     assert_eq!(model.auto_compact_token_limit(), Some(257_948));
     assert_eq!(model.usable_context_window(), Some(262_144));
-    // The local endpoint defaults to Max; hosted DeepSeek providers keep High.
-    assert_eq!(model.default_reasoning_level, Some(ReasoningEffort::Max));
+    // The Local 1214 endpoint defaults to Low.
+    assert_eq!(model.default_reasoning_level, Some(ReasoningEffort::Low));
     assert_eq!(
         model
             .supported_reasoning_levels
@@ -331,7 +331,7 @@ fn deepinfra_variants_share_the_local_context_budget() {
             model.auto_compact_token_limit(),
             local.auto_compact_token_limit()
         );
-        assert_eq!(model.default_reasoning_level, Some(ReasoningEffort::High));
+        assert_eq!(model.default_reasoning_level, Some(ReasoningEffort::Low));
         assert_eq!(model.apply_patch_tool_type, None);
         assert_eq!(
             model
