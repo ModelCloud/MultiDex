@@ -42,7 +42,9 @@ pub(super) fn sampler_failure_reason(error: &LunaSamplerError) -> &'static str {
             },
             ApiError::Transport(TransportError::Timeout) => "transport_timeout",
             ApiError::Transport(TransportError::Connection(_)) => "connection_error",
-            ApiError::Transport(TransportError::Network(_)) => "network_error",
+            ApiError::Transport(
+                TransportError::Network(_) | TransportError::RequestDisconnected(_),
+            ) => "network_error",
             ApiError::Transport(TransportError::RetryLimit) => "retry_limit",
             ApiError::Transport(TransportError::Build(_)) => "request_build_error",
             ApiError::Transport(TransportError::ResponseTooLarge { .. }) => "response_too_large",

@@ -2513,6 +2513,9 @@ fn websocket_error_detail(err: &ApiError) -> String {
                 TransportError::RetryLimit => "retry limit reached".to_string(),
                 TransportError::Timeout => "timeout".to_string(),
                 TransportError::Connection(_) => "connection failed: [redacted]".to_string(),
+                TransportError::RequestDisconnected(_) => {
+                    "request disconnected: [redacted]".to_string()
+                }
                 TransportError::Network(_) => "network error: [redacted]".to_string(),
                 TransportError::Build(_) => "request build error: [redacted]".to_string(),
                 TransportError::ResponseTooLarge { max_bytes } => {

@@ -24,6 +24,8 @@ pub enum TransportError {
     Timeout,
     #[error("connection failed: {0}")]
     Connection(#[source] HttpError),
+    #[error("request disconnected before response headers: {0}")]
+    RequestDisconnected(#[source] HttpError),
     #[error("network error: {0}")]
     Network(String),
     #[error("request build error: {0}")]
@@ -41,6 +43,7 @@ impl TransportError {
             | Self::RetryLimit
             | Self::Timeout
             | Self::Connection(_)
+            | Self::RequestDisconnected(_)
             | Self::Network(_)
             | Self::Build(_)
             | Self::ResponseTooLarge { .. } => None,

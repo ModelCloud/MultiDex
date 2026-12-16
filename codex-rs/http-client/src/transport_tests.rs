@@ -63,6 +63,33 @@ async fn connection_failures_are_classified_without_exposing_request_urls() {
     assert!(!error.to_string().contains("url-secret"));
 }
 
+#[tokio::test]
+async fn dropped_stream_request_is_classified_before_response_headers() {
+    use tokio::io::AsyncReadExt;
+
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (mut peer, _) = listener.accept().await.unwrap();
+        let mut request = Vec::new();
+        while !request.ends_with(b"\r\n\r\n") {
+            request.push(peer.read_u8().await.unwrap());
+        }
+        // Drop the connection after receiving the request, before sending any headers.
+    });
+    let transport = ReqwestTransport::new(test_reqwest_client());
+    let mut request = Request::new(Method::POST, format!("http://{addr}/responses?secret=test"));
+    request.timeout = Some(Duration::from_secs(2));
+    let result = transport.stream(request).await;
+    server.await.unwrap();
+    assert!(
+        matches!(&result, Err(TransportError::RequestDisconnected(error)) if !error.to_string().contains("secret=test")),
+        "expected a redacted pre-header disconnect"
+    );
+}
+
 fn test_reqwest_client() -> reqwest::Client {
     reqwest::Client::builder()
         .no_proxy()

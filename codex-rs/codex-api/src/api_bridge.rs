@@ -370,6 +370,7 @@ fn map_api_error_details(err: ApiError) -> CodexErr {
             TransportError::Connection(source) => {
                 CodexErr::ConnectionFailed(ConnectionFailedError { source })
             }
+            TransportError::RequestDisconnected(source) => CodexErr::Stream(source.to_string()),
             TransportError::Network(msg) | TransportError::Build(msg) => CodexErr::Stream(msg),
             error @ TransportError::ResponseTooLarge { .. } => {
                 CodexErr::InvalidRequest(error.to_string())

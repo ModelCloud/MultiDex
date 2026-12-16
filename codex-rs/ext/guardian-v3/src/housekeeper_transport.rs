@@ -174,6 +174,7 @@ impl Transport {
                 TransportError::RetryLimit
                 | TransportError::Timeout
                 | TransportError::Connection(_)
+                | TransportError::RequestDisconnected(_)
                 | TransportError::Network(_),
             ) => true,
             _ => return false,

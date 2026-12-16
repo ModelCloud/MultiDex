@@ -127,6 +127,7 @@ impl SamplingExecution {
                 TransportError::RetryLimit
                 | TransportError::Timeout
                 | TransportError::Connection(_)
+                | TransportError::RequestDisconnected(_)
                 | TransportError::Network(_),
             )) => true,
             LunaSamplerError::Api(ApiError::Transport(TransportError::Http { status, .. }))
