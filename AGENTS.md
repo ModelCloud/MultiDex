@@ -8,6 +8,14 @@ Upstream owns conversation/context construction and formatting, including instru
 history items, and compaction payloads. MultiDex adds local endpoint support; do not fork
 those formats. Keep endpoint compatibility adaptations at the provider/transport boundary.
 
+## Provider service tiers
+
+When a provider offers service tiers for a model, expose all supported tiers in
+the MultiDex terminal picker and the Omnigent web picker. Choose an explicit
+default tier when the user selects the provider without a saved choice. Keep
+each tier selectable and persistent across switches and resumes, and verify
+that it uses the provider's required request mode and tier on the wire.
+
 ## Privacy: no telemetry, tracking, or phone-home
 
 MultiDex sends nothing about a session to OpenAI or any third party. OpenAI

@@ -28,10 +28,13 @@ use std::sync::Arc;
 use std::sync::OnceLock;
 use tracing::instrument;
 
+mod background;
+
 pub struct ResponsesClient<T: HttpTransport> {
     session: EndpointSession<T>,
     sse_telemetry: Option<Arc<dyn SseTelemetry>>,
     chat_completions: bool,
+    background: bool,
 }
 
 #[derive(Default)]
@@ -47,18 +50,24 @@ pub struct ResponsesOptions {
     pub completed_tools: Option<CompletedToolsEcho>,
 }
 
-impl<T: HttpTransport> ResponsesClient<T> {
+impl<T: HttpTransport + 'static> ResponsesClient<T> {
     pub fn new(transport: T, provider: Provider, auth: SharedAuthProvider) -> Self {
         Self {
             session: EndpointSession::new(transport, provider, auth),
             sse_telemetry: None,
             chat_completions: false,
+            background: false,
         }
     }
 
     /// Opt into the Lithos wire adapter without changing logical Responses history.
     pub fn with_chat_completions(mut self, enabled: bool) -> Self {
         self.chat_completions = enabled;
+        self
+    }
+
+    pub fn with_background(mut self, enabled: bool) -> Self {
+        self.background = enabled;
         self
     }
 
@@ -71,6 +80,7 @@ impl<T: HttpTransport> ResponsesClient<T> {
             session: self.session.with_request_telemetry(request),
             sse_telemetry: sse,
             chat_completions: self.chat_completions,
+            background: self.background,
         }
     }
 
@@ -131,10 +141,6 @@ impl<T: HttpTransport> ResponsesClient<T> {
             turn_state,
             completed_tools,
         } = options;
-        let body = EncodedJsonBody::encode(&request)
-            .map_err(|e| ApiError::Stream(format!("failed to encode responses request: {e}")))?;
-
-        on_encoded(body.shared_bytes());
         let mut headers = extra_headers;
         if let Some(ref thread_id) = thread_id {
             insert_header(&mut headers, "x-client-request-id", thread_id);
@@ -143,6 +149,26 @@ impl<T: HttpTransport> ResponsesClient<T> {
         if let Some(subagent) = subagent_header(&session_source) {
             insert_header(&mut headers, "x-openai-subagent", &subagent);
         }
+
+        if self.background {
+            let mut body = serde_json::to_value(&request).map_err(|err| {
+                ApiError::Stream(format!("failed to encode background request: {err}"))
+            })?;
+            body["background"] = Value::Bool(true);
+            body["stream"] = Value::Bool(false);
+            if let Some(body) = body.as_object_mut() {
+                body.remove("stream_options");
+            }
+            let encoded = EncodedJsonBody::encode(&body).map_err(|err| {
+                ApiError::Stream(format!("failed to encode background request: {err}"))
+            })?;
+            on_encoded(encoded.shared_bytes());
+            return background::start(self.session.shared(), headers, body).await;
+        }
+
+        let body = EncodedJsonBody::encode(&request)
+            .map_err(|e| ApiError::Stream(format!("failed to encode responses request: {e}")))?;
+        on_encoded(body.shared_bytes());
 
         if self.chat_completions {
             return crate::endpoint::chat_completions::stream(&self.session, &request, headers)

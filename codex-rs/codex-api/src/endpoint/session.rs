@@ -17,7 +17,7 @@ use std::sync::Arc;
 use tracing::instrument;
 
 pub(crate) struct EndpointSession<T: HttpTransport> {
-    transport: T,
+    transport: Arc<T>,
     provider: Provider,
     auth: SharedAuthProvider,
     request_telemetry: Option<Arc<dyn RequestTelemetry>>,
@@ -26,7 +26,7 @@ pub(crate) struct EndpointSession<T: HttpTransport> {
 impl<T: HttpTransport> EndpointSession<T> {
     pub(crate) fn new(transport: T, provider: Provider, auth: SharedAuthProvider) -> Self {
         Self {
-            transport,
+            transport: Arc::new(transport),
             provider,
             auth,
             request_telemetry: None,
@@ -39,6 +39,15 @@ impl<T: HttpTransport> EndpointSession<T> {
     ) -> Self {
         self.request_telemetry = request;
         self
+    }
+
+    pub(crate) fn shared(&self) -> Self {
+        Self {
+            transport: Arc::clone(&self.transport),
+            provider: self.provider.clone(),
+            auth: Arc::clone(&self.auth),
+            request_telemetry: self.request_telemetry.clone(),
+        }
     }
 
     pub(crate) fn provider(&self) -> &Provider {

@@ -84,8 +84,8 @@ fn model_family_key(preset: &ModelPreset) -> Option<String> {
 }
 
 /// Collapse presets that share a family name across multiple providers into
-/// one row. Families with a single provider stay flat; unclassified presets
-/// (for example upstream OpenAI models) always stay flat.
+/// one row. A family with a single preset stays flat, as do unclassified presets
+/// (for example upstream OpenAI models).
 fn group_picker_rows(presets: Vec<ModelPreset>) -> Vec<PickerRow> {
     let mut rows: Vec<PickerRow> = Vec::new();
     for preset in presets {
@@ -125,6 +125,9 @@ fn group_picker_rows(presets: Vec<ModelPreset>) -> Vec<PickerRow> {
 fn variant_label(preset: &ModelPreset, base_slug: &str) -> String {
     if let Some(variant) = codex_model_provider_info::deepinfra_variant(&preset.model) {
         return variant.label().to_string();
+    }
+    if let Some(tier) = codex_model_provider_info::sail_tier(&preset.model) {
+        return tier.label().to_string();
     }
     let Some(suffix) = preset
         .model
@@ -431,7 +434,9 @@ impl ChatWidget {
                     model_ids.push(preset.model.clone());
                     items.push(self.model_picker_item(preset.clone(), preset.display_name));
                 }
-                PickerRow::Family { name, providers } if providers.len() > 1 => {
+                PickerRow::Family { name, providers }
+                    if providers.len() > 1 || providers[0].1.len() > 1 =>
+                {
                     let member_presets: Vec<ModelPreset> = providers
                         .iter()
                         .flat_map(|(_, presets)| presets.iter().cloned())
@@ -521,10 +526,8 @@ impl ChatWidget {
     pub(crate) fn open_provider_popup(&mut self, presets: Vec<ModelPreset>) {
         let family = presets.first().and_then(model_family_key);
         let mut groups = group_presets_by_provider(presets);
-        if let [(_, presets)] = groups.as_mut_slice()
-            && let [preset] = presets.as_slice()
-        {
-            self.open_reasoning_popup(preset.clone());
+        if let [(_, presets)] = groups.as_mut_slice() {
+            self.open_variant_popup(std::mem::take(presets));
             return;
         }
 

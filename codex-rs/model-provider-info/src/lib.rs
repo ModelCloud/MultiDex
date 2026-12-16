@@ -147,10 +147,47 @@ pub fn is_wafer_model(model: &str) -> bool {
 }
 pub const SAIL_PROVIDER_ID: &str = "sail";
 pub const SAIL_BASE_URL: &str = "https://api.sailresearch.com/v1";
-pub const SAIL_DSV41_FLASH_MODEL_ID: &str = "deepseek-ai/DeepSeek-V4.1-Flash-1214";
+pub use codex_protocol::openai_models::SAIL_DSV41_FLASH_MODEL_ID;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SailTier {
+    Asap,
+    Balanced,
+    Flex,
+}
+
+impl SailTier {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Asap => "ASAP",
+            Self::Balanced => "Balanced",
+            Self::Flex => "Flex",
+        }
+    }
+
+    pub fn wire_value(self) -> &'static str {
+        match self {
+            Self::Asap => "asap",
+            Self::Balanced => "balanced",
+            Self::Flex => "flex",
+        }
+    }
+}
+
+pub fn sail_tier(model: &str) -> Option<SailTier> {
+    use codex_protocol::openai_models::SAIL_DSV41_FLASH_BALANCED_MODEL_ID;
+    use codex_protocol::openai_models::SAIL_DSV41_FLASH_FLEX_MODEL_ID;
+
+    match codex_protocol::openai_models::canonical_hosted_deepseek_model(model) {
+        SAIL_DSV41_FLASH_MODEL_ID => Some(SailTier::Asap),
+        SAIL_DSV41_FLASH_BALANCED_MODEL_ID => Some(SailTier::Balanced),
+        SAIL_DSV41_FLASH_FLEX_MODEL_ID => Some(SailTier::Flex),
+        _ => None,
+    }
+}
+
 pub fn is_sail_model(model: &str) -> bool {
-    codex_protocol::openai_models::canonical_hosted_deepseek_model(model)
-        == SAIL_DSV41_FLASH_MODEL_ID
+    sail_tier(model).is_some()
 }
 pub const DEEPINFRA_PROVIDER_ID: &str = "deepinfra";
 pub const DEEPINFRA_BASE_URL: &str = "https://api.deepinfra.com/v1/openai";
@@ -1140,6 +1177,8 @@ other non-default provider fields are not supported"
         let mut provider = Self::create_openrouter_provider();
         provider.name = "Sail".into();
         provider.base_url = Some(SAIL_BASE_URL.into());
+        // Balanced can spend five minutes queued before the first output.
+        provider.stream_idle_timeout_ms = Some(360_000);
         provider.request_max_retries = Some(0);
         provider.stream_max_retries = Some(0);
         provider.capabilities = Some(ModelProviderCapabilities {

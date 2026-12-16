@@ -527,6 +527,63 @@ fn sampling_request(input: Vec<ResponseItem>) -> ResponsesApiRequest {
 }
 
 #[tokio::test]
+async fn background_responses_poll_once_and_deliver_completed_items() -> Result<()> {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(wiremock::matchers::path("/v1/responses"))
+        .and(wiremock::matchers::body_partial_json(serde_json::json!({
+            "service_tier": "flex", "background": true, "stream": false, "store": false,
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "resp_queued", "status": "queued",
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(wiremock::matchers::path("/v1/responses/resp_queued"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "resp_queued", "status": "completed",
+            "output": [{
+                "type": "function_call", "call_id": "call_1", "name": "test_tool", "arguments": "{}",
+            }],
+            "usage": {"input_tokens": 12, "output_tokens": 4, "total_tokens": 16},
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let provider = Provider {
+        base_url: format!("{}/v1", server.uri()),
+        ..provider("test")
+    };
+    let transport =
+        codex_client::ReqwestTransport::from_http_client(HttpClientBuilder::new().build_direct()?);
+    let client = ResponsesClient::new(transport, provider, Arc::new(NoAuth)).with_background(true);
+    let mut request = sampling_request(Vec::new());
+    request.service_tier = Some("flex".to_string());
+    let mut stream = client
+        .stream_request(request, ResponsesOptions::default())
+        .await?;
+    assert!(matches!(
+        stream.rx_event.recv().await,
+        Some(Ok(codex_api::ResponseEvent::Created { .. }))
+    ));
+    assert!(matches!(
+        stream.rx_event.recv().await,
+        Some(Ok(codex_api::ResponseEvent::OutputItemDone(
+            ResponseItem::FunctionCall { .. }
+        )))
+    ));
+    assert!(matches!(
+        stream.rx_event.recv().await,
+        Some(Ok(codex_api::ResponseEvent::Completed { response_id, token_usage: Some(usage), .. }))
+            if response_id == "resp_queued" && usage.input_tokens == 12
+    ));
+    assert!(stream.rx_event.recv().await.is_none());
+    Ok(())
+}
+
+#[tokio::test]
 async fn responses_retry_keeps_tool_results_and_redirect_omits_them() -> Result<()> {
     let mut item: ResponseItem = serde_json::from_value(serde_json::json!({
         "type": "function_call_output", "call_id": "read", "output": "one match",
@@ -753,6 +810,7 @@ async fn azure_store_sends_ids_and_headers() -> Result<()> {
                 compression: Compression::None,
                 tool_results: Vec::new(),
                 turn_state: None,
+                completed_tools: None,
             },
         )
         .await?;
@@ -885,6 +943,7 @@ async fn async_auth_provider_rejects_sync_resolution_and_authenticates_requests(
 fn responses_api_request_serializes_openrouter_provider_routing() -> Result<()> {
     let mut request = ResponsesApiRequest {
         provider: None,
+        request_country: Default::default(),
         model: "gpt-test".into(),
         max_output_tokens: None,
         input: Vec::new(),
@@ -899,6 +958,7 @@ fn responses_api_request_serializes_openrouter_provider_routing() -> Result<()> 
         include: Vec::new(),
         service_tier: None,
         prompt_cache_key: None,
+        prompt_cache_options: None,
         text: None,
         client_metadata: None,
         access_programs: None,

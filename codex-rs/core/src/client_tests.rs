@@ -505,30 +505,37 @@ fn sail_uses_the_1214_wire_model_and_normalizes_disabled_reasoning() -> anyhow::
         /*parent_thread_id*/ None,
         TestCodexResponsesRequestKind::Turn,
     );
-    let model = codex_models_manager::model_info::model_info_from_slug(
-        codex_model_provider_info::SAIL_DSV41_FLASH_MODEL_ID,
-    );
-    assert_eq!(model.default_reasoning_level, Some(ReasoningEffort::High));
-    let request = client.build_responses_request(
-        &Prompt::default(),
-        &model,
-        /*effort*/ None,
-        codex_protocol::config_types::ReasoningSummary::Auto,
-        /*service_tier*/ None,
-        &metadata,
-        /*include_internal*/ true,
-    )?;
-    assert_eq!(
-        request.model,
-        codex_model_provider_info::SAIL_DSV41_FLASH_MODEL_ID
-    );
-    assert_eq!(
-        request.reasoning.unwrap().effort,
-        Some(ReasoningEffort::High)
-    );
-    assert!(!request.store);
-    assert!(request.prompt_cache_key.is_some());
+    use codex_protocol::openai_models::SAIL_DSV41_FLASH_BALANCED_MODEL_ID;
+    use codex_protocol::openai_models::SAIL_DSV41_FLASH_FLEX_MODEL_ID;
 
+    let asap = codex_model_provider_info::SAIL_DSV41_FLASH_MODEL_ID;
+    for (slug, tier) in [
+        (asap, "asap"),
+        (SAIL_DSV41_FLASH_BALANCED_MODEL_ID, "balanced"),
+        (SAIL_DSV41_FLASH_FLEX_MODEL_ID, "flex"),
+    ] {
+        let model = codex_models_manager::model_info::model_info_from_slug(slug);
+        assert_eq!(model.default_reasoning_level, Some(ReasoningEffort::High));
+        let request = client.build_responses_request(
+            &Prompt::default(),
+            &model,
+            /*effort*/ None,
+            codex_protocol::config_types::ReasoningSummary::Auto,
+            /*service_tier*/ None,
+            &metadata,
+            /*include_internal*/ true,
+        )?;
+        assert_eq!(request.model, asap);
+        assert_eq!(request.service_tier.as_deref(), Some(tier));
+        assert_eq!(
+            request.reasoning.unwrap().effort,
+            Some(ReasoningEffort::High)
+        );
+        assert!(!request.store);
+        assert!(request.prompt_cache_key.is_some());
+    }
+
+    let model = codex_models_manager::model_info::model_info_from_slug(asap);
     let disabled_reasoning = client.build_responses_request(
         &Prompt::default(),
         &model,
