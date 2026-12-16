@@ -149,11 +149,11 @@ async fn session_switches_between_openrouter_multidex_and_openai() {
     );
     session.original_config_do_not_use = Arc::new(config);
     for (model, explicit_provider, expected_provider) in [
-        ("deepseek/deepseek-v4.1-flash-1017", None, "openrouter"),
+        ("deepseek/deepseek-v4.1-flash-1214", None, "openrouter"),
         ("gpt-5.6-sol", None, "openai"),
         ("DS v4.1 Flash 1214", None, "multidex"),
         (
-            "deepseek/deepseek-v4.1-flash-1017",
+            "deepseek/deepseek-v4.1-flash-1214",
             Some("omnigent-multidex-test"),
             "openrouter",
         ),
@@ -184,7 +184,7 @@ async fn session_switches_between_openrouter_multidex_and_openai() {
     }
 
     let mut mode = session.step_settings.collaboration_mode.clone();
-    mode.settings.model = "deepseek/deepseek-v4.1-flash-1017".to_string();
+    mode.settings.model = "deepseek/deepseek-v4.1-flash-1214".to_string();
     let from_mode = session
         .apply(
             &SessionSettingsUpdate {

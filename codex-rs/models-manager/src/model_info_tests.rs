@@ -265,8 +265,8 @@ fn multidex_dsv41_flash_uses_native_metadata() {
     assert_eq!(model.max_context_window, Some(262_144));
     assert_eq!(model.auto_compact_token_limit(), Some(257_948));
     assert_eq!(model.usable_context_window(), Some(262_144));
-    // The local endpoint defaults to Max; hosted DeepSeek providers keep High.
-    assert_eq!(model.default_reasoning_level, Some(ReasoningEffort::Max));
+    // The Local 1214 endpoint defaults to Low.
+    assert_eq!(model.default_reasoning_level, Some(ReasoningEffort::Low));
     assert_eq!(
         model
             .supported_reasoning_levels
@@ -300,7 +300,7 @@ fn wafer_catalog_registers_only_standard_1017_checkpoint() {
         .filter(|m| m.display_name.contains("(Wafer)"))
         .collect();
     assert_eq!(wafer.len(), 1);
-    assert_eq!(wafer[0].slug, "DeepSeek-V4.1-Flash-1017");
+    assert_eq!(wafer[0].slug, "DeepSeek-V4.1-Flash-1214");
     assert_eq!(wafer[0].context_window, Some(262_144));
     assert_eq!(wafer[0].auto_compact_token_limit(), Some(257_948));
     assert_eq!(
@@ -308,7 +308,7 @@ fn wafer_catalog_registers_only_standard_1017_checkpoint() {
         Some(ReasoningEffort::High)
     );
     assert_eq!(
-        model_info_from_slug("DeepSeek-V4.1-Flash-1017").display_name,
+        model_info_from_slug("DeepSeek-V4.1-Flash-1214").display_name,
         "DeepSeek v4.1 Flash (Wafer)"
     );
 }
@@ -331,7 +331,7 @@ fn deepinfra_variants_share_the_local_context_budget() {
             model.auto_compact_token_limit(),
             local.auto_compact_token_limit()
         );
-        assert_eq!(model.default_reasoning_level, Some(ReasoningEffort::High));
+        assert_eq!(model.default_reasoning_level, Some(ReasoningEffort::Low));
         assert_eq!(model.apply_patch_tool_type, None);
         assert_eq!(
             model
@@ -382,7 +382,7 @@ fn dsv41_flash_uses_deepseek_harness_prompt() {
             model.slug
         );
     }
-    assert_eq!(openrouter.slug, "deepseek/deepseek-v4.1-flash-1017");
+    assert_eq!(openrouter.slug, "deepseek/deepseek-v4.1-flash-1214");
     assert_eq!(openrouter.context_window, Some(262_144));
     assert_eq!(
         openrouter.default_reasoning_level,

@@ -180,22 +180,20 @@ pub fn multidex_model_catalog_for_config(config: &Config) -> Option<ModelsRespon
         let has_openrouter = config
             .model_providers
             .contains_key(codex_model_provider_info::OPENROUTER_PROVIDER_ID);
-        let has_lithos = config
-            .model_providers
-            .contains_key(codex_model_provider_info::LITHOS_PROVIDER_ID);
         let has_wafer = config
             .model_providers
             .contains_key(codex_model_provider_info::WAFER_PROVIDER_ID);
         let has_deepinfra = config
             .model_providers
             .contains_key(codex_model_provider_info::DEEPINFRA_PROVIDER_ID);
-        (has_multidex || has_openrouter || has_lithos || has_wafer || has_deepinfra).then(|| {
+        (has_multidex || has_openrouter || has_wafer || has_deepinfra).then(|| {
             let mut catalog = codex_models_manager::model_info::multidex_model_catalog();
             catalog.models.retain(|model| {
                 (has_multidex || !codex_model_provider_info::is_multidex_model(&model.slug))
                     && (has_openrouter
                         || !codex_model_provider_info::is_openrouter_model(&model.slug))
-                    && (has_lithos || !codex_model_provider_info::is_lithos_model(&model.slug))
+                    // Lithos does not advertise a 1214 checkpoint.
+                    && !codex_model_provider_info::is_lithos_model(&model.slug)
                     && (has_wafer || !codex_model_provider_info::is_wafer_model(&model.slug))
                     && (has_deepinfra
                         || !codex_model_provider_info::is_deepinfra_model(&model.slug))

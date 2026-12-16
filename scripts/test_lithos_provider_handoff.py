@@ -320,7 +320,7 @@ allow_fallbacks = false
                     ),
                     (
                         "openrouter",
-                        "deepseek/deepseek-v4.1-flash-1017",
+                        "deepseek/deepseek-v4.1-flash-1214",
                         "What was the original secret word? Reply only that word.",
                     ),
                     (
@@ -335,7 +335,7 @@ allow_fallbacks = false
                     ),
                     (
                         "openrouter",
-                        "deepseek/deepseek-v4.1-flash-1017",
+                        "deepseek/deepseek-v4.1-flash-1214",
                         "What was the original secret word? Reply only that word.",
                     ),
                     (
