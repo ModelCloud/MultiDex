@@ -1271,13 +1271,13 @@ fn wafer_provider_is_us_only_and_uses_configured_token() {
 }
 
 #[test]
-fn wafer_and_lithos_use_the_chat_completions_wire() {
+fn only_providers_without_responses_use_the_chat_completions_wire() {
     let providers = built_in_model_providers(None);
-    // Wafer returns no reasoning text on the Responses wire but streams
-    // `reasoning_content` on Chat Completions, so it shares the adapter.
-    assert!(providers[WAFER_PROVIDER_ID].uses_chat_completions());
+    // Lithos does not expose `/responses`; Wafer does, so Wafer must use it.
     assert!(providers[LITHOS_PROVIDER_ID].uses_chat_completions());
+    assert!(!providers[WAFER_PROVIDER_ID].uses_chat_completions());
     assert!(!providers[OPENROUTER_PROVIDER_ID].uses_chat_completions());
+    assert!(!providers[SAIL_PROVIDER_ID].uses_chat_completions());
     assert!(!providers[DEEPINFRA_PROVIDER_ID].uses_chat_completions());
     assert!(!providers[OPENAI_PROVIDER_ID].uses_chat_completions());
 }
@@ -1285,7 +1285,12 @@ fn wafer_and_lithos_use_the_chat_completions_wire() {
 #[test]
 fn portable_and_chat_completions_providers_flatten_tool_namespaces() {
     let providers = built_in_model_providers(None);
-    for provider_id in [LITHOS_PROVIDER_ID, WAFER_PROVIDER_ID, DEEPINFRA_PROVIDER_ID] {
+    for provider_id in [
+        LITHOS_PROVIDER_ID,
+        WAFER_PROVIDER_ID,
+        SAIL_PROVIDER_ID,
+        DEEPINFRA_PROVIDER_ID,
+    ] {
         assert!(
             providers[provider_id].needs_flat_tool_namespaces(),
             "{provider_id} must flatten namespace tools"
@@ -1303,6 +1308,51 @@ fn portable_and_chat_completions_providers_flatten_tool_namespaces() {
             ..Default::default()
         }
         .needs_flat_tool_namespaces()
+    );
+}
+
+#[test]
+fn sail_provider_uses_responses_and_exact_endpoint() {
+    let configured: ModelProviderInfo = toml::from_str(
+        "base_url = \"https://api.sailresearch.com/v1\"\nexperimental_bearer_token = \"test-token\"",
+    )
+    .unwrap();
+    let merged = merge_configured_model_providers(
+        built_in_model_providers(None),
+        HashMap::from([(SAIL_PROVIDER_ID.to_string(), configured)]),
+    )
+    .unwrap();
+    let provider = merged.get(SAIL_PROVIDER_ID).unwrap();
+    assert_eq!(provider.name, "Sail");
+    assert_eq!(provider.base_url.as_deref(), Some(SAIL_BASE_URL));
+    assert!(provider.is_sail());
+    assert_eq!(provider.wire_api, WireApi::Responses);
+    assert!(!provider.supports_responses_continuation);
+    assert_eq!(provider.request_max_retries, Some(0));
+    assert_eq!(provider.stream_max_retries, Some(0));
+    assert_eq!(
+        provider
+            .experimental_bearer_token
+            .clone()
+            .map(|token| token.into_inner())
+            .as_deref(),
+        Some("test-token")
+    );
+    assert_eq!(
+        SAIL_DSV41_FLASH_MODEL_ID,
+        "deepseek-ai/DeepSeek-V4.1-Flash-1214"
+    );
+    assert!(is_sail_model(SAIL_DSV41_FLASH_MODEL_ID));
+    assert!(is_sail_model("deepseek-ai/DeepSeek-V4.1-Flash-1017"));
+
+    let wrong_endpoint: ModelProviderInfo =
+        toml::from_str("base_url = \"https://example.com/v1\"").unwrap();
+    assert!(
+        merge_configured_model_providers(
+            built_in_model_providers(None),
+            HashMap::from([(SAIL_PROVIDER_ID.to_string(), wrong_endpoint)]),
+        )
+        .is_err()
     );
 }
 

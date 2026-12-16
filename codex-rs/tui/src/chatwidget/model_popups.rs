@@ -10,6 +10,7 @@ use codex_model_provider_info::is_deepinfra_model;
 use codex_model_provider_info::is_lithos_model;
 use codex_model_provider_info::is_multidex_model;
 use codex_model_provider_info::is_openrouter_model;
+use codex_model_provider_info::is_sail_model;
 use codex_model_provider_info::is_wafer_model;
 
 const ULTRA_REASONING_CONCURRENCY_WARNING_THRESHOLD: usize = 8;
@@ -28,6 +29,7 @@ enum PickerProvider {
     OpenRouter,
     Lithos,
     Wafer,
+    Sail,
     DeepInfra,
 }
 
@@ -41,6 +43,8 @@ impl PickerProvider {
             Some(Self::Lithos)
         } else if is_wafer_model(model) {
             Some(Self::Wafer)
+        } else if is_sail_model(model) {
+            Some(Self::Sail)
         } else if is_deepinfra_model(model) {
             Some(Self::DeepInfra)
         } else {
@@ -54,6 +58,7 @@ impl PickerProvider {
             Self::OpenRouter => "OpenRouter",
             Self::Lithos => "LithosAI",
             Self::Wafer => "Wafer",
+            Self::Sail => "Sail",
             Self::DeepInfra => "DeepInfra",
         }
     }

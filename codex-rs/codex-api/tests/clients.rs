@@ -920,6 +920,8 @@ fn responses_api_request_serializes_openrouter_provider_routing() -> Result<()> 
     );
     let ws = serde_json::to_value(codex_api::ResponseCreateWsRequest::from(&request))?;
     assert_eq!(ws["provider"], value["provider"]);
+    Ok(())
+}
 
 #[tokio::test]
 async fn responses_websocket_tracks_host_after_authentication() -> Result<()> {

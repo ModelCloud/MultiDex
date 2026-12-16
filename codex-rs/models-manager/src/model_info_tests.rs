@@ -265,8 +265,8 @@ fn multidex_dsv41_flash_uses_native_metadata() {
     assert_eq!(model.max_context_window, Some(262_144));
     assert_eq!(model.auto_compact_token_limit(), Some(257_948));
     assert_eq!(model.usable_context_window(), Some(262_144));
-    // The Local 1214 endpoint defaults to Low.
-    assert_eq!(model.default_reasoning_level, Some(ReasoningEffort::Low));
+    // Every 1214 route defaults to High.
+    assert_eq!(model.default_reasoning_level, Some(ReasoningEffort::High));
     assert_eq!(
         model
             .supported_reasoning_levels
@@ -314,6 +314,25 @@ fn wafer_catalog_registers_only_standard_1017_checkpoint() {
 }
 
 #[test]
+fn sail_catalog_registers_one_1214_responses_model() {
+    let models = multidex_model_catalog().models;
+    let sail: Vec<_> = models
+        .iter()
+        .filter(|m| m.display_name.contains("(Sail)"))
+        .collect();
+    assert_eq!(sail.len(), 1);
+    assert_eq!(sail[0].slug, "deepseek-ai/DeepSeek-V4.1-Flash-1214");
+    assert_eq!(sail[0].context_window, Some(262_144));
+    assert_eq!(sail[0].auto_compact_token_limit(), Some(257_948));
+    assert_eq!(sail[0].default_reasoning_level, Some(ReasoningEffort::High));
+    assert_eq!(sail[0].apply_patch_tool_type, None);
+    assert_eq!(
+        model_info_from_slug("deepseek-ai/DeepSeek-V4.1-Flash-1214").display_name,
+        "DeepSeek v4.1 Flash (Sail)"
+    );
+}
+
+#[test]
 fn deepinfra_variants_share_the_local_context_budget() {
     let models = multidex_model_catalog().models;
     let local = models
@@ -331,7 +350,7 @@ fn deepinfra_variants_share_the_local_context_budget() {
             model.auto_compact_token_limit(),
             local.auto_compact_token_limit()
         );
-        assert_eq!(model.default_reasoning_level, Some(ReasoningEffort::Low));
+        assert_eq!(model.default_reasoning_level, Some(ReasoningEffort::High));
         assert_eq!(model.apply_patch_tool_type, None);
         assert_eq!(
             model
@@ -455,6 +474,7 @@ fn deepseek_provider_switches_share_local_context_and_compaction_budget() {
         MULTIDEX_DSV41_FLASH,
         OPENROUTER_DSV41_FLASH,
         WAFER_DSV41_FLASH,
+        SAIL_DSV41_FLASH,
         DEEPINFRA_DSV41_FLASH[0],
         DEEPINFRA_DSV41_FLASH[1],
         DEEPINFRA_DSV41_FLASH[2],

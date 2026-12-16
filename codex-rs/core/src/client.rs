@@ -315,7 +315,7 @@ fn sanitize_portable_responses_items(input: &mut Vec<ResponseItem>) {
 
 /// DeepInfra accepts messages, reasoning, and function calls as input. Convert
 /// readable history from other providers without changing the saved transcript.
-fn sanitize_deepinfra_input(input: &mut Vec<ResponseItem>) {
+fn sanitize_portable_responses_input(input: &mut Vec<ResponseItem>) {
     input.retain_mut(|item| match item {
         // Codex records named external tool results without a corresponding
         // model call. DeepInfra requires call_id on every function_call_output.
@@ -512,7 +512,7 @@ mod portable_responses_input_tests {
         .into_iter()
         .map(|value| serde_json::from_value(value).unwrap())
         .collect();
-        sanitize_deepinfra_input(&mut input);
+        sanitize_portable_responses_input(&mut input);
         let wire = serde_json::to_value(&input).unwrap();
         assert_eq!(input.len(), 5);
         assert_eq!(wire[0]["type"], "message");
@@ -1332,7 +1332,7 @@ impl ModelClient {
     /// contract instead of advertising each step's live catalog.
     fn keeps_tool_contract(&self) -> bool {
         let provider = self.provider_info();
-        provider.multidex_compatibility || provider.is_deepinfra()
+        provider.multidex_compatibility || provider.is_deepinfra() || provider.is_sail()
     }
 
     /// Lets the next tool catalog change replace this thread's tool contract once, for a
@@ -2105,7 +2105,8 @@ impl ModelClient {
         sanitize_reasoning_for_official_provider(
             &mut input,
             self.state.provider.info().multidex_compatibility
-                || self.state.provider.info().is_deepinfra(),
+                || self.state.provider.info().is_deepinfra()
+                || self.state.provider.info().is_sail(),
         );
         sanitize_plaintext_compaction_for_official_provider(
             &mut input,
@@ -2167,11 +2168,14 @@ impl ModelClient {
             prefix.push(instructions);
         }
         input.splice(0..0, prefix);
-        if self.state.provider.info().is_wafer() || self.state.provider.info().is_deepinfra() {
+        if self.state.provider.info().is_wafer()
+            || self.state.provider.info().is_deepinfra()
+            || self.state.provider.info().is_sail()
+        {
             sanitize_portable_responses_items(&mut input);
         }
-        if self.state.provider.info().is_deepinfra() {
-            sanitize_deepinfra_input(&mut input);
+        if self.state.provider.info().is_deepinfra() || self.state.provider.info().is_sail() {
+            sanitize_portable_responses_input(&mut input);
         }
         if !model_info.use_responses_lite {
             // Only RLite accepts per-content attribution until the Responses API schema expands.
@@ -2200,7 +2204,7 @@ impl ModelClient {
             }
         }
         let mut reasoning = self.build_reasoning(model_info, effort, summary);
-        if self.state.provider.info().is_deepinfra()
+        if (self.state.provider.info().is_deepinfra() || self.state.provider.info().is_sail())
             && matches!(reasoning.effort, Some(ReasoningEffortConfig::Custom(ref value)) if value == "off")
         {
             reasoning.effort = Some(ReasoningEffortConfig::None);
@@ -2290,7 +2294,9 @@ impl ModelClient {
             prompt_cache_key: self.prompt_cache_key(responses_metadata),
             // DeepInfra caches matching prefixes automatically; paid TTL retention
             // is unavailable for this DeepSeek model.
-            prompt_cache_options: if deepinfra_tier.is_some() {
+            prompt_cache_options: if deepinfra_tier.is_some()
+                || self.state.provider.info().is_sail()
+            {
                 None
             } else {
                 prompt

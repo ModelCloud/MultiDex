@@ -1384,6 +1384,17 @@ async fn endpoint_model_selects_its_provider_and_preserves_other_routes() -> std
             "openai",
             "deepinfra",
         ),
+        (
+            "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+            "openai",
+            "sail",
+        ),
+        (
+            "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+            "multidex",
+            "sail",
+        ),
+        ("gpt-5.6-sol", "sail", "openai"),
     ] {
         let cfg = toml::from_str::<ConfigToml>(&format!(
             r#"

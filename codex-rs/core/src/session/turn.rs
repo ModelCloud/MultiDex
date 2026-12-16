@@ -2137,6 +2137,7 @@ async fn maybe_run_previous_model_inline_compact(
         || codex_model_provider_info::is_openrouter_model(&previous_model)
         || codex_model_provider_info::is_lithos_model(&previous_model)
         || codex_model_provider_info::is_wafer_model(&previous_model)
+        || codex_model_provider_info::is_sail_model(&previous_model)
         || codex_model_provider_info::is_deepinfra_model(&previous_model)
     {
         // An endpoint transition can cross providers. Without proven historical

@@ -486,6 +486,7 @@ impl SessionConfiguration {
                 codex_model_provider_info::OPENROUTER_PROVIDER_ID
                     | codex_model_provider_info::LITHOS_PROVIDER_ID
                     | codex_model_provider_info::WAFER_PROVIDER_ID
+                    | codex_model_provider_info::SAIL_PROVIDER_ID
                     | codex_model_provider_info::DEEPINFRA_PROVIDER_ID
             );
         let requested_model_provider =
@@ -497,6 +498,8 @@ impl SessionConfiguration {
                 Some(codex_model_provider_info::OPENROUTER_PROVIDER_ID)
             } else if next_model.is_some_and(codex_model_provider_info::is_wafer_model) {
                 Some(codex_model_provider_info::WAFER_PROVIDER_ID)
+            } else if next_model.is_some_and(codex_model_provider_info::is_sail_model) {
+                Some(codex_model_provider_info::SAIL_PROVIDER_ID)
             } else if next_model.is_some_and(codex_model_provider_info::is_deepinfra_model) {
                 Some(codex_model_provider_info::DEEPINFRA_PROVIDER_ID)
             } else if endpoint_to_openai {

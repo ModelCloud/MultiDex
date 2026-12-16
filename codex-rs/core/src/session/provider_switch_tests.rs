@@ -150,6 +150,7 @@ async fn session_switches_between_openrouter_multidex_and_openai() {
     session.original_config_do_not_use = Arc::new(config);
     for (model, explicit_provider, expected_provider) in [
         ("deepseek/deepseek-v4.1-flash-1214", None, "openrouter"),
+        ("deepseek-ai/DeepSeek-V4.1-Flash-1214", None, "sail"),
         ("gpt-5.6-sol", None, "openai"),
         ("DS v4.1 Flash 1214", None, "multidex"),
         (
