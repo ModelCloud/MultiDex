@@ -138,18 +138,19 @@ pub fn is_lithos_model(model: &str) -> bool {
     LITHOS_MODEL_IDS.contains(&model)
 }
 pub const WAFER_PROVIDER_ID: &str = "wafer";
-pub const WAFER_DSV41_FLASH_MODEL_ID: &str = "DeepSeek-V4.1-Flash-1017";
+pub const WAFER_DSV41_FLASH_MODEL_ID: &str = "DeepSeek-V4.1-Flash-1214";
 pub const WAFER_US_BASE_URL: &str = "https://us.pass.wafer.ai/v1";
 pub fn is_wafer_model(model: &str) -> bool {
-    model == WAFER_DSV41_FLASH_MODEL_ID
+    codex_protocol::openai_models::canonical_hosted_deepseek_model(model)
+        == WAFER_DSV41_FLASH_MODEL_ID
 }
 pub const DEEPINFRA_PROVIDER_ID: &str = "deepinfra";
 pub const DEEPINFRA_BASE_URL: &str = "https://api.deepinfra.com/v1/openai";
-pub const DEEPINFRA_DSV41_FLASH_WIRE_MODEL_ID: &str = "deepseek-ai/DeepSeek-V4.1-Flash-1017";
-pub const DEEPINFRA_DSV41_FLASH_AUTO_MODEL_ID: &str = "deepinfra/deepseek-v4.1-flash-1017-auto";
-pub const DEEPINFRA_DSV41_FLASH_FLEX_MODEL_ID: &str = "deepinfra/deepseek-v4.1-flash-1017-flex";
+pub const DEEPINFRA_DSV41_FLASH_WIRE_MODEL_ID: &str = "deepseek-ai/DeepSeek-V4.1-Flash-1214";
+pub const DEEPINFRA_DSV41_FLASH_AUTO_MODEL_ID: &str = "deepinfra/deepseek-v4.1-flash-1214-auto";
+pub const DEEPINFRA_DSV41_FLASH_FLEX_MODEL_ID: &str = "deepinfra/deepseek-v4.1-flash-1214-flex";
 pub const DEEPINFRA_DSV41_FLASH_PRIORITY_MODEL_ID: &str =
-    "deepinfra/deepseek-v4.1-flash-1017-priority";
+    "deepinfra/deepseek-v4.1-flash-1214-priority";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeepInfraVariant {
     Auto,
@@ -175,7 +176,7 @@ impl DeepInfraVariant {
 }
 
 pub fn deepinfra_variant(model: &str) -> Option<DeepInfraVariant> {
-    match model {
+    match codex_protocol::openai_models::canonical_hosted_deepseek_model(model) {
         DEEPINFRA_DSV41_FLASH_AUTO_MODEL_ID => Some(DeepInfraVariant::Auto),
         DEEPINFRA_DSV41_FLASH_FLEX_MODEL_ID => Some(DeepInfraVariant::Flex),
         DEEPINFRA_DSV41_FLASH_PRIORITY_MODEL_ID => Some(DeepInfraVariant::Priority),

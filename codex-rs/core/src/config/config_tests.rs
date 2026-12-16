@@ -1369,18 +1369,18 @@ async fn endpoint_model_selects_its_provider_and_preserves_other_routes() -> std
         ("another-vendor/model", "openrouter", "openrouter"),
         ("DS v4.1 Flash 1214", "openrouter", "multidex"),
         (
-            "deepinfra/deepseek-v4.1-flash-1017-flex",
+            "deepinfra/deepseek-v4.1-flash-1214-flex",
             "openai",
             "deepinfra",
         ),
         (
-            "deepinfra/deepseek-v4.1-flash-1017-priority",
+            "deepinfra/deepseek-v4.1-flash-1214-priority",
             "multidex",
             "deepinfra",
         ),
         ("gpt-5.6-sol", "deepinfra", "openai"),
         (
-            "deepinfra/deepseek-v4.1-flash-1017-auto",
+            "deepinfra/deepseek-v4.1-flash-1214-auto",
             "openai",
             "deepinfra",
         ),

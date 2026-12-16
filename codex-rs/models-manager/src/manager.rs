@@ -1642,6 +1642,7 @@ fn construct_model_info(
     remote: Option<CatalogModel>,
     config: &ModelsManagerConfig,
 ) -> CatalogModel {
+    let model = codex_protocol::openai_models::canonical_hosted_deepseek_model(model);
     let mut resolved = remote.unwrap_or_else(|| CatalogModel {
         model: model_info::model_info_from_slug(model).into(),
         origin: ModelOrigin::Synthetic,

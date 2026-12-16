@@ -4601,7 +4601,7 @@ impl Config {
             if is_multidex_model(&model) {
                 codex_model_provider_info::MULTIDEX_MODEL_ID.to_owned()
             } else {
-                model
+                codex_protocol::openai_models::canonical_hosted_deepseek_model(&model).to_owned()
             }
         });
         let notices = cfg.notice.unwrap_or_default();

@@ -6,6 +6,19 @@
 pub const LOCAL_DEEPSEEK_FLASH_MODEL_ID: &str = "DS v4.1 Flash 1214";
 pub const PREVIOUS_LOCAL_DEEPSEEK_FLASH_MODEL_ID: &str = "DS v4.1 Flash 1017";
 
+/// Resolve retired hosted picker IDs without changing the selected service tier.
+pub fn canonical_hosted_deepseek_model(model: &str) -> &str {
+    match model {
+        "DeepSeek-V4.1-Flash-1017" => "DeepSeek-V4.1-Flash-1214",
+        "deepinfra/deepseek-v4.1-flash-1017-auto" => "deepinfra/deepseek-v4.1-flash-1214-auto",
+        "deepinfra/deepseek-v4.1-flash-1017-flex" => "deepinfra/deepseek-v4.1-flash-1214-flex",
+        "deepinfra/deepseek-v4.1-flash-1017-priority" => {
+            "deepinfra/deepseek-v4.1-flash-1214-priority"
+        }
+        _ => model,
+    }
+}
+
 use std::fmt;
 use std::str::FromStr;
 use std::sync::Arc;
@@ -617,11 +630,11 @@ impl ModelInfo {
             self.slug.as_str(),
             LOCAL_DEEPSEEK_FLASH_MODEL_ID
                 | PREVIOUS_LOCAL_DEEPSEEK_FLASH_MODEL_ID
-                | "DeepSeek-V4.1-Flash-1017"
+                | "DeepSeek-V4.1-Flash-1214"
                 | "deepseek/deepseek-v4.1-flash-1017"
-                | "deepinfra/deepseek-v4.1-flash-1017-flex"
-                | "deepinfra/deepseek-v4.1-flash-1017-priority"
-                | "deepinfra/deepseek-v4.1-flash-1017-auto"
+                | "deepinfra/deepseek-v4.1-flash-1214-flex"
+                | "deepinfra/deepseek-v4.1-flash-1214-priority"
+                | "deepinfra/deepseek-v4.1-flash-1214-auto"
                 | "deepseek-ai/DeepSeek-V4.1-Flash"
                 | "deepseek-ai/DeepSeek-V4.1-Flash-fast"
                 | "deepseek-ai/DeepSeek-V4.1-Flash-ultra"
@@ -2429,7 +2442,7 @@ mod tests {
     fn deepseek_provider_variants_share_fixed_compaction_headroom() {
         for slug in [
             "DS v4.1 Flash 1214",
-            "DeepSeek-V4.1-Flash-1017",
+            "DeepSeek-V4.1-Flash-1214",
             "deepseek/deepseek-v4.1-flash-1017",
             "deepseek-ai/DeepSeek-V4.1-Flash",
             "deepseek-ai/DeepSeek-V4.1-Flash-fast",

@@ -59,7 +59,7 @@ user-configured instructions can still override the model's default prompt.
 Choose **Auto** in MultiDex's `/model` picker, or set:
 
 ```toml
-model = "deepinfra/deepseek-v4.1-flash-1017-auto"
+model = "deepinfra/deepseek-v4.1-flash-1214-auto"
 model_provider = "deepinfra"
 
 [model_providers.deepinfra]

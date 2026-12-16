@@ -300,7 +300,7 @@ fn wafer_catalog_registers_only_standard_1017_checkpoint() {
         .filter(|m| m.display_name.contains("(Wafer)"))
         .collect();
     assert_eq!(wafer.len(), 1);
-    assert_eq!(wafer[0].slug, "DeepSeek-V4.1-Flash-1017");
+    assert_eq!(wafer[0].slug, "DeepSeek-V4.1-Flash-1214");
     assert_eq!(wafer[0].context_window, Some(262_144));
     assert_eq!(wafer[0].auto_compact_token_limit(), Some(257_948));
     assert_eq!(
@@ -308,7 +308,7 @@ fn wafer_catalog_registers_only_standard_1017_checkpoint() {
         Some(ReasoningEffort::High)
     );
     assert_eq!(
-        model_info_from_slug("DeepSeek-V4.1-Flash-1017").display_name,
+        model_info_from_slug("DeepSeek-V4.1-Flash-1214").display_name,
         "DeepSeek v4.1 Flash (Wafer)"
     );
 }

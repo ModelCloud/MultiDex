@@ -32,11 +32,11 @@ use codex_protocol::openai_models::LOCAL_DEEPSEEK_FLASH_MODEL_ID as MULTIDEX_DSV
 use codex_protocol::openai_models::PREVIOUS_LOCAL_DEEPSEEK_FLASH_MODEL_ID;
 /// The same DS v4.1 Flash model routed through OpenRouter's aggregate API.
 const OPENROUTER_DSV41_FLASH: &str = "deepseek/deepseek-v4.1-flash-1017";
-const WAFER_DSV41_FLASH: &str = "DeepSeek-V4.1-Flash-1017";
+const WAFER_DSV41_FLASH: &str = "DeepSeek-V4.1-Flash-1214";
 const DEEPINFRA_DSV41_FLASH: [&str; 3] = [
-    "deepinfra/deepseek-v4.1-flash-1017-flex",
-    "deepinfra/deepseek-v4.1-flash-1017-priority",
-    "deepinfra/deepseek-v4.1-flash-1017-auto",
+    "deepinfra/deepseek-v4.1-flash-1214-flex",
+    "deepinfra/deepseek-v4.1-flash-1214-priority",
+    "deepinfra/deepseek-v4.1-flash-1214-auto",
 ];
 const LITHOS_DSV41_FLASH: [&str; 3] = [
     "deepseek-ai/DeepSeek-V4.1-Flash",
