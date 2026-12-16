@@ -2243,7 +2243,14 @@ impl ModelClient {
             .then(|| codex_model_provider_info::deepinfra_variant(&model_info.slug))
             .flatten()
             .map(codex_model_provider_info::DeepInfraVariant::initial_service_tier);
-        let service_tier = if let Some(tier) = deepinfra_tier {
+        let sail_tier = if self.state.provider.info().is_sail() {
+            codex_model_provider_info::sail_tier(&model_info.slug)
+        } else {
+            None
+        };
+        let service_tier = if let Some(tier) = deepinfra_tier
+            .or_else(|| sail_tier.map(codex_model_provider_info::SailTier::wire_value))
+        {
             Some(tier.to_string())
         } else {
             model_info
@@ -2273,6 +2280,8 @@ impl ModelClient {
         let request = ResponsesApiRequest {
             model: if deepinfra_tier.is_some() {
                 codex_model_provider_info::DEEPINFRA_DSV41_FLASH_WIRE_MODEL_ID.to_string()
+            } else if sail_tier.is_some() {
+                codex_model_provider_info::SAIL_DSV41_FLASH_MODEL_ID.to_string()
             } else {
                 model_info.slug.clone()
             },
@@ -3419,7 +3428,8 @@ impl ResponsesHttpExecutor<'_> {
                 client_setup.auth.as_ref(),
                 &responses_headers,
             );
-            if is_guardian_reviewer(&responses_headers) {
+            let is_sail = self.client.provider_info().is_sail();
+            if is_guardian_reviewer(&responses_headers) && !is_sail {
                 request.service_tier = None;
             }
             if let Some(header_value) = self.client.build_routing_hint_header(
@@ -3562,12 +3572,14 @@ impl ResponsesHttpExecutor<'_> {
             } else {
                 None
             };
+            let sail_background = is_sail && request.service_tier.as_deref() == Some("flex");
             let client = ApiResponsesClient::new(
                 transport,
                 with_default_stream_exclusions(client_setup.api_provider),
                 client_setup.api_auth,
             )
             .with_chat_completions(self.client.provider_info().uses_chat_completions())
+            .with_background(sail_background)
             .with_telemetry(Some(request_telemetry), Some(sse_telemetry));
             options.tool_results = self.client.sampling_result_bodies(
                 responses_metadata,

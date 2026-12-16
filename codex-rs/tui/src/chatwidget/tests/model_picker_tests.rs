@@ -110,6 +110,38 @@ async fn multi_provider_family_collapses_and_drills_into_variant_then_reasoning(
 }
 
 #[tokio::test]
+async fn sail_picker_shows_all_tiers_with_asap_first() {
+    let presets: Vec<ModelPreset> = multidex_model_catalog()
+        .models
+        .into_iter()
+        .filter(|model| codex_model_provider_info::is_sail_model(&model.slug))
+        .map(Into::into)
+        .collect();
+    let (mut chat, mut events, _ops) = make_chatwidget_manual(Some("gpt-5.5")).await;
+    Arc::make_mut(&mut chat.model_catalog).set_models(presets);
+    chat.open_all_models_popup();
+    chat.handle_key_event(KeyCode::Enter.into());
+    let presets = assert_matches!(
+        events.try_recv(),
+        Ok(AppEvent::OpenProviderPopup { presets }) => presets
+    );
+    chat.open_provider_popup(presets);
+    let popup = render_bottom_popup(&chat, /*width*/ 80);
+    for label in ["ASAP", "Balanced", "Flex"] {
+        assert!(popup.contains(label), "{popup}");
+    }
+    chat.handle_key_event(KeyCode::Enter.into());
+    let selected = assert_matches!(
+        events.try_recv(),
+        Ok(AppEvent::OpenReasoningPopup { model }) => model
+    );
+    assert_eq!(
+        selected.model,
+        codex_model_provider_info::SAIL_DSV41_FLASH_MODEL_ID
+    );
+}
+
+#[tokio::test]
 async fn grouped_model_family_marks_row_current_for_member_model() {
     let (mut chat, _events, _ops) =
         make_chatwidget_manual(Some("deepseek-ai/DeepSeek-V4.1-Flash-ultra")).await;

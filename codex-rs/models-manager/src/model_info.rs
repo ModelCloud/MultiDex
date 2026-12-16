@@ -33,7 +33,15 @@ use codex_protocol::openai_models::PREVIOUS_LOCAL_DEEPSEEK_FLASH_MODEL_ID;
 /// The same DS v4.1 Flash model routed through OpenRouter's aggregate API.
 const OPENROUTER_DSV41_FLASH: &str = "deepseek/deepseek-v4.1-flash-1214";
 const WAFER_DSV41_FLASH: &str = "DeepSeek-V4.1-Flash-1214";
-const SAIL_DSV41_FLASH: &str = "deepseek-ai/DeepSeek-V4.1-Flash-1214";
+use codex_protocol::openai_models::SAIL_DSV41_FLASH_BALANCED_MODEL_ID;
+use codex_protocol::openai_models::SAIL_DSV41_FLASH_FLEX_MODEL_ID;
+use codex_protocol::openai_models::SAIL_DSV41_FLASH_MODEL_ID;
+
+const SAIL_DSV41_FLASH: [&str; 3] = [
+    SAIL_DSV41_FLASH_MODEL_ID,
+    SAIL_DSV41_FLASH_BALANCED_MODEL_ID,
+    SAIL_DSV41_FLASH_FLEX_MODEL_ID,
+];
 const DEEPINFRA_DSV41_FLASH: [&str; 3] = [
     "deepinfra/deepseek-v4.1-flash-1214-flex",
     "deepinfra/deepseek-v4.1-flash-1214-priority",
@@ -221,8 +229,8 @@ pub fn model_info_from_slug(slug: &str) -> ModelInfo {
     if slug == WAFER_DSV41_FLASH {
         return wafer_dsv41_flash_model_info();
     }
-    if slug == SAIL_DSV41_FLASH {
-        return sail_dsv41_flash_model_info();
+    if SAIL_DSV41_FLASH.contains(&slug) {
+        return sail_dsv41_flash_model_info(slug);
     }
     if DEEPINFRA_DSV41_FLASH.contains(&slug) {
         return deepinfra_dsv41_flash_model_info(slug);
@@ -299,7 +307,7 @@ pub fn multidex_model_catalog() -> ModelsResponse {
         model.slug != MULTIDEX_DSV41_FLASH
             && model.slug != OPENROUTER_DSV41_FLASH
             && model.slug != WAFER_DSV41_FLASH
-            && model.slug != SAIL_DSV41_FLASH
+            && !SAIL_DSV41_FLASH.contains(&model.slug.as_str())
             && !DEEPINFRA_DSV41_FLASH.contains(&model.slug.as_str())
             && !LITHOS_DSV41_FLASH.contains(&model.slug.as_str())
     });
@@ -307,7 +315,9 @@ pub fn multidex_model_catalog() -> ModelsResponse {
         multidex_dsv41_flash_model_info(),
     ));
     catalog.models.push(wafer_dsv41_flash_model_info());
-    catalog.models.push(sail_dsv41_flash_model_info());
+    catalog
+        .models
+        .extend(SAIL_DSV41_FLASH.map(sail_dsv41_flash_model_info));
     catalog
         .models
         .extend(DEEPINFRA_DSV41_FLASH.map(deepinfra_dsv41_flash_model_info));
@@ -389,10 +399,15 @@ fn wafer_dsv41_flash_model_info() -> ModelInfo {
     )
 }
 
-fn sail_dsv41_flash_model_info() -> ModelInfo {
+fn sail_dsv41_flash_model_info(slug: &str) -> ModelInfo {
+    let display_name = match slug {
+        SAIL_DSV41_FLASH_BALANCED_MODEL_ID => "DeepSeek v4.1 Flash (Sail Balanced)",
+        SAIL_DSV41_FLASH_FLEX_MODEL_ID => "DeepSeek v4.1 Flash (Sail Flex)",
+        _ => "DeepSeek v4.1 Flash (Sail)",
+    };
     let mut model = dsv41_flash_model_info(
-        SAIL_DSV41_FLASH,
-        "DeepSeek v4.1 Flash (Sail)",
+        slug,
+        display_name,
         "DeepSeek v4.1 Flash 1214 served through Sail Responses.",
         ReasoningEffort::High,
         true,
