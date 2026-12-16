@@ -106,6 +106,8 @@ fn supports_gateway_catalog(info: &ModelProviderInfo) -> bool {
                 && !info.multidex_compatibility
                 && !info.is_openrouter()
                 && !info.is_deepinfra()
+                && !info.is_wafer()
+                && !info.is_sail()
                 && !info.uses_chat_completions()
         }
     }

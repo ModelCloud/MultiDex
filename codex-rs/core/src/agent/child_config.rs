@@ -705,6 +705,8 @@ pub(crate) fn model_available_from_provider(
         provider == info::LITHOS_PROVIDER_ID
     } else if info::is_wafer_model(model) {
         provider == info::WAFER_PROVIDER_ID
+    } else if info::is_sail_model(model) {
+        provider == info::SAIL_PROVIDER_ID
     } else if info::is_deepinfra_model(model) {
         provider == info::DEEPINFRA_PROVIDER_ID
     } else {

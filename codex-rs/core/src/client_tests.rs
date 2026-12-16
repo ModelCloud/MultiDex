@@ -489,6 +489,62 @@ fn deepinfra_variants_use_one_wire_model_and_session_cache_key() -> anyhow::Resu
     Ok(())
 }
 
+#[test]
+fn sail_uses_the_1214_wire_model_and_normalizes_disabled_reasoning() -> anyhow::Result<()> {
+    let mut client = test_model_client(SessionSource::Cli);
+    Arc::get_mut(&mut client.state)
+        .expect("test client should have unique session state")
+        .provider = create_model_provider(
+        ModelProviderInfo::create_sail_provider(),
+        /*auth_manager*/ None,
+    );
+    let metadata = test_responses_metadata_for_client(
+        &client,
+        /*turn_id*/ None,
+        format!("{}:0", client.state.thread_id),
+        /*parent_thread_id*/ None,
+        TestCodexResponsesRequestKind::Turn,
+    );
+    let model = codex_models_manager::model_info::model_info_from_slug(
+        codex_model_provider_info::SAIL_DSV41_FLASH_MODEL_ID,
+    );
+    assert_eq!(model.default_reasoning_level, Some(ReasoningEffort::High));
+    let request = client.build_responses_request(
+        &Prompt::default(),
+        &model,
+        /*effort*/ None,
+        codex_protocol::config_types::ReasoningSummary::Auto,
+        /*service_tier*/ None,
+        &metadata,
+        /*include_internal*/ true,
+    )?;
+    assert_eq!(
+        request.model,
+        codex_model_provider_info::SAIL_DSV41_FLASH_MODEL_ID
+    );
+    assert_eq!(
+        request.reasoning.unwrap().effort,
+        Some(ReasoningEffort::High)
+    );
+    assert!(!request.store);
+    assert!(request.prompt_cache_key.is_some());
+
+    let disabled_reasoning = client.build_responses_request(
+        &Prompt::default(),
+        &model,
+        Some(ReasoningEffort::Custom("off".to_string())),
+        codex_protocol::config_types::ReasoningSummary::Auto,
+        /*service_tier*/ None,
+        &metadata,
+        /*include_internal*/ true,
+    )?;
+    assert_eq!(
+        disabled_reasoning.reasoning.unwrap().effort,
+        Some(ReasoningEffort::None)
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn deepinfra_auto_backs_off_only_after_valid_sse() -> anyhow::Result<()> {
     let server = MockServer::start().await;

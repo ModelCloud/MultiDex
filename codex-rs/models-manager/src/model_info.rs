@@ -33,6 +33,7 @@ use codex_protocol::openai_models::PREVIOUS_LOCAL_DEEPSEEK_FLASH_MODEL_ID;
 /// The same DS v4.1 Flash model routed through OpenRouter's aggregate API.
 const OPENROUTER_DSV41_FLASH: &str = "deepseek/deepseek-v4.1-flash-1214";
 const WAFER_DSV41_FLASH: &str = "DeepSeek-V4.1-Flash-1214";
+const SAIL_DSV41_FLASH: &str = "deepseek-ai/DeepSeek-V4.1-Flash-1214";
 const DEEPINFRA_DSV41_FLASH: [&str; 3] = [
     "deepinfra/deepseek-v4.1-flash-1214-flex",
     "deepinfra/deepseek-v4.1-flash-1214-priority",
@@ -150,6 +151,7 @@ fn is_dsv41_flash_model(slug: &str) -> bool {
     slug == MULTIDEX_DSV41_FLASH
         || slug == OPENROUTER_DSV41_FLASH
         || slug == WAFER_DSV41_FLASH
+        || slug == SAIL_DSV41_FLASH
         || DEEPINFRA_DSV41_FLASH.contains(&slug)
         || LITHOS_DSV41_FLASH.contains(&slug)
 }
@@ -217,6 +219,9 @@ pub fn model_info_from_slug(slug: &str) -> ModelInfo {
     }
     if slug == WAFER_DSV41_FLASH {
         return apply_multidex_runtime_capabilities(wafer_dsv41_flash_model_info());
+    }
+    if slug == SAIL_DSV41_FLASH {
+        return apply_multidex_runtime_capabilities(sail_dsv41_flash_model_info());
     }
     if DEEPINFRA_DSV41_FLASH.contains(&slug) {
         return apply_multidex_runtime_capabilities(deepinfra_dsv41_flash_model_info(slug));
@@ -293,11 +298,13 @@ pub fn multidex_model_catalog() -> ModelsResponse {
         model.slug != MULTIDEX_DSV41_FLASH
             && model.slug != OPENROUTER_DSV41_FLASH
             && model.slug != WAFER_DSV41_FLASH
+            && model.slug != SAIL_DSV41_FLASH
             && !DEEPINFRA_DSV41_FLASH.contains(&model.slug.as_str())
             && !LITHOS_DSV41_FLASH.contains(&model.slug.as_str())
     });
     catalog.models.push(multidex_dsv41_flash_model_info());
     catalog.models.push(wafer_dsv41_flash_model_info());
+    catalog.models.push(sail_dsv41_flash_model_info());
     catalog
         .models
         .extend(DEEPINFRA_DSV41_FLASH.map(deepinfra_dsv41_flash_model_info));
@@ -349,7 +356,7 @@ fn multidex_dsv41_flash_model_info() -> ModelInfo {
         "DeepSeek v4.1 Flash (Local)",
         "DeepSeek v4.1 Flash 1214 served by the local endpoint.",
         /*default_reasoning_level*/
-        ReasoningEffort::Low,
+        ReasoningEffort::High,
         /*supports_reasoning_summary_parameter*/ false,
         /*default_reasoning_summary*/ ReasoningSummary::None,
         /*priority*/ 0,
@@ -362,7 +369,7 @@ fn openrouter_dsv41_flash_model_info() -> ModelInfo {
         OPENROUTER_DSV41_FLASH,
         "DeepSeek v4.1 Flash (OpenRouter)",
         "DeepSeek v4.1 Flash 1214 coding model served through OpenRouter.",
-        /*default_reasoning_level*/ ReasoningEffort::Low,
+        /*default_reasoning_level*/ ReasoningEffort::High,
         // OpenRouter normalizes reasoning into a distinct stream rather than
         // mirroring raw thinking text, so the summary parameter is safe.
         /*supports_reasoning_summary_parameter*/
@@ -377,11 +384,50 @@ fn wafer_dsv41_flash_model_info() -> ModelInfo {
         WAFER_DSV41_FLASH,
         "DeepSeek v4.1 Flash (Wafer)",
         "DeepSeek v4.1 Flash 1214 standard model served by Wafer US.",
-        ReasoningEffort::Low,
+        ReasoningEffort::High,
         false,
         ReasoningSummary::None,
         1,
     )
+}
+
+fn sail_dsv41_flash_model_info() -> ModelInfo {
+    let mut model = dsv41_flash_model_info(
+        SAIL_DSV41_FLASH,
+        "DeepSeek v4.1 Flash (Sail)",
+        "DeepSeek v4.1 Flash 1214 served through Sail Responses.",
+        ReasoningEffort::High,
+        true,
+        ReasoningSummary::Auto,
+        2,
+    );
+    model.supported_reasoning_levels = [
+        (
+            ReasoningEffort::None,
+            "Disable thinking for the fastest responses",
+        ),
+        (
+            ReasoningEffort::Low,
+            "Fast responses with lighter reasoning",
+        ),
+        (
+            ReasoningEffort::High,
+            "Greater reasoning depth for complex work",
+        ),
+        (
+            ReasoningEffort::Max,
+            "Maximum reasoning depth for difficult work",
+        ),
+    ]
+    .into_iter()
+    .map(|(effort, description)| ReasoningEffortPreset {
+        effort,
+        description: description.to_string(),
+    })
+    .collect();
+    // Sail's default ASAP tier rejects Responses custom/freeform tools.
+    model.apply_patch_tool_type = None;
+    model
 }
 
 fn deepinfra_dsv41_flash_model_info(slug: &str) -> ModelInfo {
@@ -399,7 +445,7 @@ fn deepinfra_dsv41_flash_model_info(slug: &str) -> ModelInfo {
         slug,
         &format!("DeepSeek v4.1 Flash (DeepInfra {variant})"),
         description,
-        ReasoningEffort::Low,
+        ReasoningEffort::High,
         false,
         ReasoningSummary::None,
         2,

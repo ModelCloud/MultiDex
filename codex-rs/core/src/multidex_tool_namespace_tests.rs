@@ -404,16 +404,16 @@ fn openai_path_is_a_noop_even_for_unsupported_definitions() {
 }
 
 #[test]
-fn wafer_chat_completions_flattens_namespace_tools() {
+fn wafer_responses_flattens_namespace_tools() {
     let provider = codex_model_provider_info::ModelProviderInfo::create_wafer_provider();
-    assert!(provider.uses_chat_completions());
+    assert!(!provider.uses_chat_completions());
     let full = request(
         vec![namespace("app", vec![function("run")])],
         vec![call(Some("app"), "run", false)],
     );
     let (wire, _) = prepare(provider.needs_flat_tool_namespaces(), &full, &full.input)
         .unwrap()
-        .expect("Wafer must flatten namespace tools before Chat Completions");
+        .expect("Wafer must flatten namespace tools for its Responses endpoint");
     let definitions = tools(&wire);
     assert_eq!(definitions.len(), 1);
     assert_eq!(definitions[0]["type"], "function");

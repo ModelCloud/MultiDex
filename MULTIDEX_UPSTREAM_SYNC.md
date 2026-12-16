@@ -19,6 +19,10 @@ Compatibility points to preserve:
   compression gate in `responses_request_compression`. Unset, OpenAI keeps the
   upstream gate, MultiDex providers negotiate
   (`core/src/request_compression.rs`), and other providers stay plain.
+- Provider transports use the OpenAI Responses API whenever the provider
+  exposes `/responses`. The Chat Completions adapter is reserved for providers
+  that do not expose Responses (currently Lithos); provider-specific reasoning
+  quirks do not override the wire choice.
 - Provider `inherits_tools_on_continuation` (`auto` by default) omits `tools`
   from HTTP continuations only when the wire tool hash matches the continued
   request and, for `auto`, the continued response advertised

@@ -45,6 +45,7 @@ use codex_model_provider_info::OLLAMA_CHAT_PROVIDER_REMOVED_ERROR;
 use codex_model_provider_info::OLLAMA_OSS_PROVIDER_ID;
 use codex_model_provider_info::OPENAI_PROVIDER_ID;
 use codex_model_provider_info::OPENROUTER_PROVIDER_ID;
+use codex_model_provider_info::SAIL_PROVIDER_ID;
 use codex_model_provider_info::WAFER_PROVIDER_ID;
 use codex_protocol::config_types::AutoCompactTokenLimitScope;
 use codex_protocol::config_types::ForcedLoginMethod;
@@ -68,7 +69,7 @@ use serde::Serialize;
 use serde::de::Error as SerdeError;
 use serde_json::Value as JsonValue;
 
-const RESERVED_MODEL_PROVIDER_IDS: [&str; 10] = [
+const RESERVED_MODEL_PROVIDER_IDS: [&str; 11] = [
     AMAZON_BEDROCK_PROVIDER_ID,
     AMAZON_BEDROCK_RUNTIME_PROVIDER_ID,
     GCP_PROVIDER_ID,
@@ -76,6 +77,7 @@ const RESERVED_MODEL_PROVIDER_IDS: [&str; 10] = [
     OPENROUTER_PROVIDER_ID,
     LITHOS_PROVIDER_ID,
     WAFER_PROVIDER_ID,
+    SAIL_PROVIDER_ID,
     DEEPINFRA_PROVIDER_ID,
     OLLAMA_OSS_PROVIDER_ID,
     LMSTUDIO_OSS_PROVIDER_ID,
@@ -1000,6 +1002,7 @@ pub fn validate_reserved_model_provider_ids(
                     | OPENROUTER_PROVIDER_ID
                     | LITHOS_PROVIDER_ID
                     | WAFER_PROVIDER_ID
+                    | SAIL_PROVIDER_ID
                     | DEEPINFRA_PROVIDER_ID
             ) && is_reserved_model_provider_id(key)
         })
@@ -1043,6 +1046,7 @@ pub fn validate_model_providers(
                 | OPENROUTER_PROVIDER_ID
                 | LITHOS_PROVIDER_ID
                 | WAFER_PROVIDER_ID
+                | SAIL_PROVIDER_ID
                 | DEEPINFRA_PROVIDER_ID
         ) && key != "openai"
             && provider.name.trim().is_empty()

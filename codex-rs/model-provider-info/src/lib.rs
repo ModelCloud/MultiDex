@@ -145,6 +145,13 @@ pub fn is_wafer_model(model: &str) -> bool {
     codex_protocol::openai_models::canonical_hosted_deepseek_model(model)
         == WAFER_DSV41_FLASH_MODEL_ID
 }
+pub const SAIL_PROVIDER_ID: &str = "sail";
+pub const SAIL_BASE_URL: &str = "https://api.sailresearch.com/v1";
+pub const SAIL_DSV41_FLASH_MODEL_ID: &str = "deepseek-ai/DeepSeek-V4.1-Flash-1214";
+pub fn is_sail_model(model: &str) -> bool {
+    codex_protocol::openai_models::canonical_hosted_deepseek_model(model)
+        == SAIL_DSV41_FLASH_MODEL_ID
+}
 pub const DEEPINFRA_PROVIDER_ID: &str = "deepinfra";
 pub const DEEPINFRA_BASE_URL: &str = "https://api.deepinfra.com/v1/openai";
 pub const DEEPINFRA_DSV41_FLASH_WIRE_MODEL_ID: &str = "deepseek-ai/DeepSeek-V4.1-Flash-1214";
@@ -1065,6 +1072,10 @@ other non-default provider fields are not supported"
         self.name == "Wafer"
     }
 
+    pub fn is_sail(&self) -> bool {
+        self.name == "Sail"
+    }
+
     pub fn is_deepinfra(&self) -> bool {
         self.name == "DeepInfra"
     }
@@ -1073,23 +1084,26 @@ other non-default provider fields are not supported"
         self.name == "Lithos"
     }
 
-    /// Whether this provider is reached through the Chat Completions wire
-    /// adapter. These providers stream `reasoning_content` on Chat Completions
-    /// but return no reasoning text at all on the Responses wire, so the
-    /// adapter carries the logical Responses request and maps reasoning back.
+    /// Whether this provider does not expose the Responses API and must be
+    /// reached through the Chat Completions wire adapter. Providers that
+    /// support Responses must use that wire by default.
     pub fn uses_chat_completions(&self) -> bool {
-        self.is_lithos() || self.is_wafer()
+        self.is_lithos()
     }
 
     /// Whether tool definitions must be flattened out of Responses `namespace`
     /// objects before this provider receives them.
     ///
-    /// MultiDex/Lite and DeepInfra use the portable function-tool surface, and
-    /// the Chat Completions adapter only translates top-level `function` and
-    /// `custom` tools. A namespace tool on any of these wires is rejected
-    /// before the request leaves the client.
+    /// MultiDex/Lite, DeepInfra, and Wafer use the portable function-tool
+    /// surface. The Chat Completions adapter only translates top-level
+    /// `function` and `custom` tools. A namespace tool on any of these wires
+    /// is rejected before the request leaves the client.
     pub fn needs_flat_tool_namespaces(&self) -> bool {
-        self.multidex_compatibility || self.is_deepinfra() || self.uses_chat_completions()
+        self.multidex_compatibility
+            || self.is_deepinfra()
+            || self.is_wafer()
+            || self.is_sail()
+            || self.uses_chat_completions()
     }
 
     pub fn create_lithos_provider() -> ModelProviderInfo {
@@ -1112,6 +1126,20 @@ other non-default provider fields are not supported"
         let mut provider = Self::create_openrouter_provider();
         provider.name = "Wafer".into();
         provider.base_url = Some(WAFER_US_BASE_URL.into());
+        provider.request_max_retries = Some(0);
+        provider.stream_max_retries = Some(0);
+        provider.capabilities = Some(ModelProviderCapabilities {
+            external_web_access: Some(false),
+            remote_compaction: Some(RemoteCompactionSupport::Unsupported),
+            ..Default::default()
+        });
+        provider
+    }
+
+    pub fn create_sail_provider() -> ModelProviderInfo {
+        let mut provider = Self::create_openrouter_provider();
+        provider.name = "Sail".into();
+        provider.base_url = Some(SAIL_BASE_URL.into());
         provider.request_max_retries = Some(0);
         provider.stream_max_retries = Some(0);
         provider.capabilities = Some(ModelProviderCapabilities {
@@ -1189,6 +1217,7 @@ pub fn built_in_model_providers(
         (OPENROUTER_PROVIDER_ID, P::create_openrouter_provider()),
         (LITHOS_PROVIDER_ID, P::create_lithos_provider()),
         (WAFER_PROVIDER_ID, P::create_wafer_provider()),
+        (SAIL_PROVIDER_ID, P::create_sail_provider()),
         (DEEPINFRA_PROVIDER_ID, P::create_deepinfra_provider()),
         (
             OLLAMA_OSS_PROVIDER_ID,
@@ -1279,11 +1308,12 @@ pub fn merge_configured_model_providers(
         } else if key == OPENROUTER_PROVIDER_ID
             || key == LITHOS_PROVIDER_ID
             || key == WAFER_PROVIDER_ID
+            || key == SAIL_PROVIDER_ID
             || key == DEEPINFRA_PROVIDER_ID
         {
             if matches!(
                 key.as_str(),
-                LITHOS_PROVIDER_ID | WAFER_PROVIDER_ID | DEEPINFRA_PROVIDER_ID
+                LITHOS_PROVIDER_ID | WAFER_PROVIDER_ID | SAIL_PROVIDER_ID | DEEPINFRA_PROVIDER_ID
             ) && provider.provider.is_some()
             {
                 return Err(format!(
@@ -1298,6 +1328,13 @@ pub fn merge_configured_model_providers(
                     .is_some_and(|url| url.trim_end_matches('/') != WAFER_US_BASE_URL)
             {
                 return Err("model_providers.wafer.base_url must use the Wafer US endpoint".into());
+            }
+            if key == SAIL_PROVIDER_ID
+                && base_url_override
+                    .as_deref()
+                    .is_some_and(|url| url.trim_end_matches('/') != SAIL_BASE_URL)
+            {
+                return Err("model_providers.sail.base_url must use the Sail API endpoint".into());
             }
             if key == DEEPINFRA_PROVIDER_ID
                 && base_url_override
