@@ -361,7 +361,7 @@ fn openrouter_dsv41_flash_model_info() -> ModelInfo {
     dsv41_flash_model_info(
         OPENROUTER_DSV41_FLASH,
         "DeepSeek v4.1 Flash (OpenRouter)",
-        "DeepSeek v4.1 Flash 1017 coding model served through OpenRouter.",
+        "DeepSeek v4.1 Flash 1214 coding model served through OpenRouter.",
         /*default_reasoning_level*/ ReasoningEffort::High,
         // OpenRouter normalizes reasoning into a distinct stream rather than
         // mirroring raw thinking text, so the summary parameter is safe.

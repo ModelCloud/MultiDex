@@ -106,11 +106,9 @@ Provider-specific wire IDs remain distinct:
 | Lithos     | Fast    | `deepseek-ai/DeepSeek-V4.1-Flash-fast`  |
 | Lithos     | Ultra   | `deepseek-ai/DeepSeek-V4.1-Flash-ultra` |
 
-Local serves revision 1214 and defaults to Max reasoning. OpenRouter still
-selects 1017. Lithos's IDs omit the revision suffix;
-do not invent an extra suffix in API requests. Reasoning is `off`, `low`,
-`high`, or `max`; `off` maps to Lithos's `none` value. Regular is the default
-serving variant; faster variants require an explicit model selection.
+Local, OpenRouter, Wafer US, and DeepInfra serve revision 1214. Local
+defaults to Max reasoning. Lithos Flash tiers are hidden from the bundled
+picker pending confirmation of their checkpoint.
 
 The adapter preserves text, reasoning, structured function/custom tool calls,
 tool results, cached-token usage, and cancellation. Unsupported Responses-only
