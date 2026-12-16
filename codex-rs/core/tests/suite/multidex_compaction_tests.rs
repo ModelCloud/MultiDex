@@ -347,10 +347,10 @@ enum ProviderSwitch {
         ("omnigent-multidex-test", "openai", "DS v4.1 Flash 1214", "gpt-5.5"),
         ("custom", "multidex", "custom/old", "DS v4.1 Flash 1214"),
         ("openai", "custom", "gpt-5.5", "custom/next"),
-        ("openai", "openrouter", "gpt-5.5", "deepseek/deepseek-v4.1-flash-1017"),
-        ("openrouter", "openai", "deepseek/deepseek-v4.1-flash-1017", "gpt-5.5"),
-        ("multidex", "openrouter", "DS v4.1 Flash 1214", "deepseek/deepseek-v4.1-flash-1017"),
-        ("openrouter", "multidex", "deepseek/deepseek-v4.1-flash-1017", "DS v4.1 Flash 1214"),
+        ("openai", "openrouter", "gpt-5.5", "deepseek/deepseek-v4.1-flash-1214"),
+        ("openrouter", "openai", "deepseek/deepseek-v4.1-flash-1214", "gpt-5.5"),
+        ("multidex", "openrouter", "DS v4.1 Flash 1214", "deepseek/deepseek-v4.1-flash-1214"),
+        ("openrouter", "multidex", "deepseek/deepseek-v4.1-flash-1214", "DS v4.1 Flash 1214"),
     ],
     [ProviderSwitch::HashChange, ProviderSwitch::Downshift, ProviderSwitch::Upshift]
 )]

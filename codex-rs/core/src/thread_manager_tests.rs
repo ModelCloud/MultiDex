@@ -98,7 +98,7 @@ async fn multidex_model_is_in_catalog_while_openai_is_selected() {
     let openrouter = catalog
         .models
         .iter()
-        .find(|model| model.slug == "deepseek/deepseek-v4.1-flash-1017")
+        .find(|model| model.slug == "deepseek/deepseek-v4.1-flash-1214")
         .expect("registered OpenRouter model should be selectable");
     assert_eq!(
         openrouter

@@ -122,9 +122,10 @@ pub fn is_multidex_model(model: &str) -> bool {
 /// The built-in OpenRouter provider: OpenRouter's aggregate Responses
 /// endpoint with its `provider` routing extensions.
 pub const OPENROUTER_PROVIDER_ID: &str = "openrouter";
-pub const OPENROUTER_DSV41_FLASH_MODEL_ID: &str = "deepseek/deepseek-v4.1-flash-1017";
+pub const OPENROUTER_DSV41_FLASH_MODEL_ID: &str = "deepseek/deepseek-v4.1-flash-1214";
 pub fn is_openrouter_model(model: &str) -> bool {
-    model == OPENROUTER_DSV41_FLASH_MODEL_ID
+    codex_protocol::openai_models::canonical_hosted_deepseek_model(model)
+        == OPENROUTER_DSV41_FLASH_MODEL_ID
 }
 const OPENROUTER_PROVIDER_NAME: &str = "OpenRouter";
 pub const OPENROUTER_BASE_URL: &str = "https://openrouter.ai/api/v1";

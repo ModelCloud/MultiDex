@@ -32,14 +32,14 @@ object:
 
 ```toml
 model_provider = "openrouter"
-model = "deepseek/deepseek-v4.1-flash-1017"
+model = "deepseek/deepseek-v4.1-flash-1214"
 
 [model_providers.openrouter.provider]
 only = ["wafer/mxfp4"]
 allow_fallbacks = false
 ```
 
-The bundled catalog already includes `deepseek/deepseek-v4.1-flash-1017`
+The bundled catalog already includes `deepseek/deepseek-v4.1-flash-1214`
 (context window, reasoning levels, and its DeepSeek-tuned system prompt), so
 models served through OpenRouter work without a remote model catalog.
 
@@ -101,7 +101,7 @@ Provider-specific wire IDs remain distinct:
 | Provider   | Speed   | Wire model ID                           |
 | ---------- | ------- | --------------------------------------- |
 | Local      | Regular | `DS v4.1 Flash 1214`                    |
-| OpenRouter | Regular | `deepseek/deepseek-v4.1-flash-1017`     |
+| OpenRouter | Regular | `deepseek/deepseek-v4.1-flash-1214`     |
 | Lithos     | Regular | `deepseek-ai/DeepSeek-V4.1-Flash`       |
 | Lithos     | Fast    | `deepseek-ai/DeepSeek-V4.1-Flash-fast`  |
 | Lithos     | Ultra   | `deepseek-ai/DeepSeek-V4.1-Flash-ultra` |

@@ -1359,9 +1359,9 @@ async fn endpoint_model_selects_its_provider_and_preserves_other_routes() -> std
         ),
         ("gpt-5.6-sol", "lithos", "openai"),
         ("DS v4.1 Flash 1214", "lithos", "multidex"),
-        ("deepseek/deepseek-v4.1-flash-1017", "openai", "openrouter"),
+        ("deepseek/deepseek-v4.1-flash-1214", "openai", "openrouter"),
         (
-            "deepseek/deepseek-v4.1-flash-1017",
+            "deepseek/deepseek-v4.1-flash-1214",
             "multidex",
             "openrouter",
         ),
@@ -1435,7 +1435,7 @@ allow_fallbacks = false
 #[tokio::test]
 async fn openrouter_model_cannot_bypass_managed_provider() -> std::io::Result<()> {
     let cfg = ConfigToml {
-        model: Some("deepseek/deepseek-v4.1-flash-1017".to_string()),
+        model: Some("deepseek/deepseek-v4.1-flash-1214".to_string()),
         ..Default::default()
     };
     let error = Config::load_config_with_layer_stack(

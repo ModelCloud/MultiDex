@@ -382,7 +382,7 @@ fn dsv41_flash_uses_deepseek_harness_prompt() {
             model.slug
         );
     }
-    assert_eq!(openrouter.slug, "deepseek/deepseek-v4.1-flash-1017");
+    assert_eq!(openrouter.slug, "deepseek/deepseek-v4.1-flash-1214");
     assert_eq!(openrouter.context_window, Some(262_144));
     assert_eq!(
         openrouter.default_reasoning_level,

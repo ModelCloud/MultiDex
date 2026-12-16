@@ -1277,7 +1277,7 @@ async fn refresh_available_models_uses_remote_only_catalog_for_chatgpt_auth() {
 #[tokio::test]
 async fn endpoint_overlay_preserves_remote_refresh_defaults_and_prompt_metadata() {
     let codex_home = tempdir().expect("temp dir");
-    let slug = "deepseek/deepseek-v4.1-flash-1017";
+    let slug = "deepseek/deepseek-v4.1-flash-1214";
     let endpoint = TestModelsEndpoint::new(vec![
         vec![
             remote_model("remote-first", "First", 10),
@@ -1392,7 +1392,7 @@ async fn endpoint_overlay_preserves_remote_refresh_defaults_and_prompt_metadata(
 
 #[tokio::test]
 async fn endpoint_overlay_uses_active_endpoint_default() {
-    let slug = "deepseek/deepseek-v4.1-flash-1017";
+    let slug = "deepseek/deepseek-v4.1-flash-1214";
     let inner = static_manager_for_tests(ModelsResponse {
         models: vec![remote_model("upstream", "Upstream", 0)],
     });
