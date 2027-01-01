@@ -1167,7 +1167,7 @@ impl OpenAiModelsManager {
                     )
             ) {
                 return Ok(self
-                    .try_load_cache(mode)
+                    .try_load_cache(mode, /*allow_expired*/ false)
                     .await
                     .unwrap_or(Resolution::Snapshot));
             }
@@ -1176,12 +1176,12 @@ impl OpenAiModelsManager {
         match mode {
             CatalogLoadMode::Refresh(RefreshStrategy::InMemory) => Ok(Resolution::Snapshot),
             CatalogLoadMode::Refresh(RefreshStrategy::Offline) => Ok(self
-                .try_load_cache(mode)
+                .try_load_cache(mode, /*allow_expired*/ false)
                 .await
                 .unwrap_or(Resolution::Snapshot)),
             CatalogLoadMode::Initialize
             | CatalogLoadMode::Refresh(RefreshStrategy::OnlineIfUncached) => {
-                if let Some(resolution) = self.try_load_cache(mode).await {
+                if let Some(resolution) = self.try_load_cache(mode, /*allow_expired*/ false).await {
                     return Ok(resolution);
                 }
                 self.fetch_and_update_models(http_client_factory, mode)
@@ -1226,7 +1226,17 @@ impl OpenAiModelsManager {
                         | CodexErrorDetails::GatewayLoginRequired(_)
                 );
 
-                if is_provider_catalog && (access_denied || credentials_rejected) {
+                let is_subscription_catalog = matches!(self.catalog_source, CatalogSource::Default)
+                    && !implicit_gateway
+                    && self.endpoint_client.uses_codex_backend().await
+                    && self.auth_manager.as_ref().is_some_and(|auth_manager| {
+                        auth_manager
+                            .auth_mode()
+                            .is_some_and(AuthMode::has_chatgpt_account)
+                    });
+                if (is_provider_catalog || is_subscription_catalog)
+                    && (access_denied || credentials_rejected)
+                {
                     {
                         let mut current = self.remote_models.write().await;
                         let CatalogState {
@@ -1253,14 +1263,14 @@ impl OpenAiModelsManager {
                         *initialized = true;
                         self.catalog_updates.send_replace(None);
                     }
-                    if let Some(identity) = request_identity
+                    if let Some(identity) = request_identity.as_ref()
                         && let Some(cache) = self.settings.cache.as_ref()
                     {
                         let invalidation = async {
-                            if let Some(mut entry) = CatalogLookupPurpose::Maintenance
-                                .scope(cache.load(&client_version))
+                            if let Some((mut entry, _)) = CatalogLookupPurpose::Maintenance
+                                .scope(cache.load_last_known(&client_version))
                                 .await?
-                                && entry.identity.as_deref() == Some(&identity)
+                                && entry.identity.as_ref() == Some(identity)
                                 && entry.client_version.as_deref() == Some(&client_version)
                             {
                                 // Preserve backend lookup keys, but force a cache miss after restart.
@@ -1275,6 +1285,25 @@ impl OpenAiModelsManager {
                             error!("failed to invalidate models cache: {err}");
                         }
                     }
+                }
+                let transient = match error.http_status_code_value() {
+                    Some(408 | 429 | 500..=599) => true,
+                    None => matches!(
+                        error.details(),
+                        CodexErrorDetails::RequestTimeout
+                            | CodexErrorDetails::ConnectionFailed(_)
+                            | CodexErrorDetails::Stream(_)
+                            | CodexErrorDetails::InternalServerError
+                    ),
+                    _ => false,
+                };
+                if is_subscription_catalog
+                    && transient
+                    && request_identity == self.endpoint_client.identity()
+                    && let Some(resolution) =
+                        self.try_load_cache(mode, /*allow_expired*/ true).await
+                {
+                    return Ok(resolution);
                 }
                 if implicit_gateway && !credentials_rejected {
                     // Automatic discovery is optional. Let the picker use the available catalog.
@@ -1392,8 +1421,12 @@ impl OpenAiModelsManager {
         true
     }
 
-    /// Attempt to satisfy the refresh from the cache when it matches the provider and TTL.
-    async fn try_load_cache(&self, mode: CatalogLoadMode) -> Option<Resolution> {
+    /// Check the cached snapshot against the current provider and account.
+    async fn try_load_cache(
+        &self,
+        mode: CatalogLoadMode,
+        allow_expired: bool,
+    ) -> Option<Resolution> {
         let cache = self.settings.cache.as_ref()?;
         let _timer =
             codex_otel::start_global_timer("codex.remote_models.load_cache.duration_ms", &[]);
@@ -1409,7 +1442,12 @@ impl OpenAiModelsManager {
                 return None;
             }
         }
-        let (cache_entry, layer) = match cache.load_with_source(&client_version).await {
+        let candidate = if allow_expired {
+            cache.load_last_known(&client_version)
+        } else {
+            cache.load_with_source(&client_version)
+        };
+        let (cache_entry, layer) = match candidate.await {
             Ok(Some(cache_entry)) => cache_entry,
             Ok(None) => {
                 info!("models cache: no usable cache entry");
@@ -1439,6 +1477,14 @@ impl OpenAiModelsManager {
         }
         let mut current = self.remote_models.write().await;
         if mode == CatalogLoadMode::Initialize && self.catalog_is_initialized(&current) {
+            return Some(Resolution::Snapshot);
+        }
+        if allow_expired
+            && current.initialized
+            && current.entry.identity.as_ref() == Some(&identity)
+            && (current.entry.fetched_at == DateTime::<Utc>::MIN_UTC
+                || current.entry.fetched_at >= cache_entry.fetched_at)
+        {
             return Some(Resolution::Snapshot);
         }
         self.apply_remote_models(&mut current, cache_entry, mode)

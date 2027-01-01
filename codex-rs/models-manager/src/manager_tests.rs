@@ -1944,6 +1944,72 @@ async fn refresh_available_models_refetches_when_cache_stale() {
 }
 
 #[tokio::test]
+async fn subscription_catalog_recovers_from_expired_cache_only_for_the_same_account() {
+    let codex_home = tempdir().expect("temp dir");
+    let trial = remote_model("gpt-6.3-astra", "GPT-6.3 Astra", 0);
+    let endpoint = Arc::new(TestModelsEndpoint {
+        uses_codex_backend: true,
+        responses: Mutex::new(
+            vec![
+                Ok(vec![trial.clone()]),
+                Err(CodexErr::RequestTimeout),
+                Ok(vec![remote_model("replacement", "Replacement", 0)]),
+                Err(CodexErr::RequestTimeout),
+                Err(catalog_http_error(403)),
+                Err(CodexErr::RequestTimeout),
+            ]
+            .into(),
+        ),
+        ..TestModelsEndpoint::default()
+    });
+    let restart = || openai_manager_for_tests(codex_home.path().to_path_buf(), endpoint.clone());
+    let catalog = |manager: OpenAiModelsManager| async move {
+        manager
+            .raw_model_catalog(RefreshStrategy::Online, DEFAULT_HTTP_CLIENT_FACTORY)
+            .await
+            .models
+    };
+
+    assert_eq!(catalog(restart()).await, vec![trial.clone()]);
+    let expired_at = Utc::now() - chrono::Duration::days(1);
+    mutate_file_cache_for_test(codex_home.path(), |cache| cache.fetched_at = expired_at).await;
+    assert_eq!(catalog(restart()).await, vec![trial]);
+    let recovered = catalog(restart()).await;
+    assert_eq!(recovered[0].slug, "replacement");
+
+    mutate_file_cache_for_test(codex_home.path(), |cache| {
+        cache.identity = Some("other-account".into());
+        cache.fetched_at = expired_at;
+    })
+    .await;
+    let different_account = catalog(restart()).await;
+    assert!(!different_account.iter().any(|m| m.slug == "replacement"));
+
+    let cache_path = codex_home.path().join(MODEL_CACHE_FILE);
+    let mut entry: ModelsCacheEntry =
+        serde_json::from_slice(&tokio::fs::read(&cache_path).await.unwrap()).unwrap();
+    entry.identity = endpoint.identity();
+    tokio::fs::write(&cache_path, serde_json::to_vec(&entry).unwrap())
+        .await
+        .unwrap();
+    assert!(
+        !catalog(restart())
+            .await
+            .iter()
+            .any(|m| m.slug == "replacement")
+    );
+    assert!(
+        !catalog(restart())
+            .await
+            .iter()
+            .any(|m| m.slug == "replacement")
+    );
+    let invalidated: ModelsCacheEntry =
+        serde_json::from_slice(&tokio::fs::read(&cache_path).await.unwrap()).unwrap();
+    assert_eq!(invalidated.fetched_at, DateTime::<Utc>::MIN_UTC);
+}
+
+#[tokio::test]
 async fn refresh_available_models_refetches_when_version_mismatch() {
     let initial_models = vec![remote_model("old", "Old", /*priority*/ 1)];
     let codex_home = tempdir().expect("temp dir");
