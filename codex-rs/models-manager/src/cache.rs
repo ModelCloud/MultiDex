@@ -56,6 +56,11 @@ pub trait ModelsCache: fmt::Debug + Send + Sync {
         })
     }
 
+    /// Reads the last stored snapshot, even when expired, for recovery or invalidation.
+    fn load_last_known<'a>(&'a self, client_version: &'a str) -> SourcedCacheLoad<'a> {
+        self.load_with_source(client_version)
+    }
+
     /// Stores `entry`, replacing the snapshot for this cache implementation's lookup identity.
     ///
     /// The implementation derives that identity from its own configuration and the entry metadata.
@@ -169,6 +174,15 @@ impl ModelsCache for FileModelsCache {
             Ok(self
                 .load(client_version)
                 .await?
+                .map(|entry| (entry, CacheLayer::Disk)))
+        })
+    }
+
+    fn load_last_known<'a>(&'a self, _client_version: &'a str) -> SourcedCacheLoad<'a> {
+        Box::pin(async move {
+            Ok(load_file(&self.cache_path)
+                .await
+                .map_err(cache_error)?
                 .map(|entry| (entry, CacheLayer::Disk)))
         })
     }
